@@ -160,7 +160,7 @@ export const ValidatorsCard = ({
                 </div>
                 <span>{data?.total ?? "0"}</span>
               </div>
-              <div className="network-stat-col">
+              <div className="network-stat-col status-col">
                 <div>STATUS</div>
                 {renderAttestingStatus(data?.attesting ?? 0, data?.total ?? 0)}
               </div>
@@ -258,8 +258,8 @@ const renderAttestingStatus = (attesting: number, total: number) => {
   }
   // Partial: some attesting, some not
   return (
-    <span className="badge-status syncing">
+    <div className="badge-status syncing">
       {attesting}/{total}
-    </span>
+    </div>
   );
 };

@@ -44,14 +44,23 @@
           color: var(--bs-body-color);
           margin-top: -5px;
         }
+        // Status columns sit at the right edge of a row: label and pill aligned right, the pill sized to its text
+        &.status-col,
+        .status-stack {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          text-align: right;
+        }
         .badge-status {
           text-transform: capitalize;
           font-size: 14px;
           display: flex;
           justify-content: center;
-          min-width: 60px;
+          min-width: 76px;
+          white-space: nowrap;
 
-          padding: 2px;
+          padding: 2px 8px;
           border-radius: 5px;
           &.synced {
             background-color: rgb(203, 241, 203);
@@ -70,11 +79,8 @@
             color: rgb(160, 50, 0);
           }
           &.waiting {
-            padding-right: 4px;
-            padding-left: 4px;
             background-color: rgb(230, 230, 230);
             color: rgb(100, 100, 100);
-            cursor: help;
           }
         }
       }
