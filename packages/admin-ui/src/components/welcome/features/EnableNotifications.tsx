@@ -14,7 +14,7 @@ export default function EnableNotifications({ onBack, onNext }: { onBack?: () =>
       <div className="header">
         <div className="title">Enable Dappnode's Notifications</div>
         <br />
-        <h4>📣 Heads up! Changes are coming to Notifications</h4>
+        <h4>Changes are coming to Notifications</h4>
         <div>
           The current notification system will be <b>deprecated</b> in upcoming Dappnode core releases.
           <br />

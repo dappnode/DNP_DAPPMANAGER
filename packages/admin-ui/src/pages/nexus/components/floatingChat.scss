@@ -14,21 +14,18 @@
   height: var(--nexus-floating-bubble-size);
   border-radius: var(--radius-lg);
   border: none;
-  background: linear-gradient(135deg, var(--dappnode-strong-main-color), var(--dappnode-darker-main-color));
+  background: var(--dappnode-strong-main-color);
   color: white;
   font-size: 1.5rem;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 177, 244, 0.35);
-  transition:
-    transform 0.15s ease,
-    box-shadow 0.15s ease;
+  box-shadow: var(--shadow-lg);
+  transition: background-color 150ms ease-out;
 
   &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px rgba(0, 177, 244, 0.45);
+    background: var(--dappnode-main-hover-color);
   }
 }
 

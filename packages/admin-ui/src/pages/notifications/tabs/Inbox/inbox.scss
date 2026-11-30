@@ -181,7 +181,7 @@
 }
 .notification-card:hover {
   background-color: #f1f3f5;
-  transition: all 0.1s ease-in-out;
+  transition: background-color 150ms ease-out;
 }
 
 #dark {

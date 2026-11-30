@@ -102,17 +102,6 @@
   max-width: 200px;
   width: 100%;
   height: auto;
-  animation: floatAnimation 3s ease-in-out infinite;
-}
-
-@keyframes floatAnimation {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-10px);
-  }
 }
 
 // Modal body
@@ -148,7 +137,9 @@
   padding: 0.875rem 1.5rem;
   border: none;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out;
   text-decoration: none;
   display: inline-block;
   text-align: center;
@@ -160,12 +151,6 @@
 
   &:hover {
     background: rgba(255, 255, 255, 0.9);
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-  }
-
-  &:active {
-    transform: translateY(0);
   }
 }
 
@@ -177,12 +162,6 @@
   &:hover {
     background: rgba(255, 255, 255, 0.3);
     border-color: rgba(255, 255, 255, 0.6);
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-  }
-
-  &:active {
-    transform: translateY(0);
   }
 }
 

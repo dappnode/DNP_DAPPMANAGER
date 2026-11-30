@@ -47,10 +47,10 @@ export function BackupNode({ isActivated: isPremium, hashedLicense }: { isActiva
     <>
       <div>
         <div className="backup-description-grid ">
-          <DescriptionCard title="🛡️ Secure Validator Duties" body="Keep all your validators up when having problems" />
-          <DescriptionCard title="🕒 168 hours of coverage" body="In each network, every 30 days " />
-          <DescriptionCard title="🕹️ Enable or disable anytime" body="Backup time only spent in the selected network" />
-          <DescriptionCard title="⏳ Wait 2 epochs" body="≈13 minutes to start attesting once activated" />
+          <DescriptionCard title="Secure Validator Duties" body="Keep all your validators up when having problems" />
+          <DescriptionCard title="168 hours of coverage" body="In each network, every 30 days " />
+          <DescriptionCard title="Enable or disable anytime" body="Backup time only spent in the selected network" />
+          <DescriptionCard title="Wait 2 epochs" body="≈13 minutes to start attesting once activated" />
         </div>
       </div>
     </>

@@ -33,8 +33,8 @@
     .disclaimer-intro {
       margin-bottom: 1.5rem;
       padding: 1rem;
-      background-color: var(--background-secondary);
-      border-left: 3px solid #e0a800;
+      background-color: color-mix(in srgb, var(--tone-warning) 7%, transparent);
+      border: 1px solid color-mix(in srgb, var(--tone-warning) 22%, var(--bs-border-color));
       border-radius: var(--radius-md);
 
       p {
@@ -152,8 +152,7 @@ html.dark {
 
     .modal-body {
       .disclaimer-intro {
-        background-color: var(--color-dark-background-main);
-        border-left-color: #e0a800;
+        background-color: color-mix(in srgb, var(--tone-warning) 7%, transparent);
 
         p,
         strong {

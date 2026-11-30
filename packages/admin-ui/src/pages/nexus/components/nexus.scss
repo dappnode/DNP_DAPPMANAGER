@@ -129,7 +129,7 @@
   width: 40px;
   height: 40px;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, var(--dappnode-strong-main-color), var(--dappnode-darker-main-color));
+  background: var(--dappnode-strong-main-color);
   color: white;
   display: flex;
   align-items: center;
@@ -435,7 +435,7 @@
   width: 64px;
   height: 64px;
   border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--dappnode-strong-main-color), var(--dappnode-darker-main-color));
+  background: var(--dappnode-strong-main-color);
   color: white;
   display: flex;
   align-items: center;
@@ -461,11 +461,10 @@
   border-radius: var(--radius-md);
   background: white;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: border-color 150ms ease-out;
 
   &:hover:not(:disabled) {
     border-color: var(--dappnode-strong-main-color);
-    box-shadow: 0 2px 12px rgba(0, 177, 244, 0.1);
   }
 
   &:disabled {
@@ -511,7 +510,7 @@
   width: 32px;
   height: 32px;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, var(--dappnode-strong-main-color), var(--dappnode-darker-main-color));
+  background: var(--dappnode-strong-main-color);
   color: white;
   display: flex;
   align-items: center;

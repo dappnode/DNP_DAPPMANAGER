@@ -9,7 +9,9 @@
   border-radius: var(--radius-md);
   background-color: var(--background-primary);
   overflow: hidden;
-  transition: all 0.2s ease;
+  transition:
+    border-color 150ms ease-out,
+    box-shadow 150ms ease-out;
 
   &:hover {
     border-color: var(--text-tertiary);
@@ -49,7 +51,9 @@
 .collapsible-list-icon {
   font-size: 1.25rem;
   color: var(--text-secondary);
-  transition: transform 0.3s ease, color 0.2s ease;
+  transition:
+    transform 0.3s ease,
+    color 0.2s ease;
   flex-shrink: 0;
   margin-left: 1rem;
 
@@ -61,7 +65,10 @@
 
 .collapsible-list-content {
   overflow: hidden;
-  transition: max-height 0.3s ease, opacity 0.3s ease, padding 0.3s ease;
+  transition:
+    max-height 0.3s ease,
+    opacity 0.3s ease,
+    padding 0.3s ease;
 
   &.collapsed {
     max-height: 0;

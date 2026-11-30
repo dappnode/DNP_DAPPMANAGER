@@ -61,7 +61,7 @@
   &.selectable:hover {
     background-color: var(--color-light-background-main);
   }
-  /* Current page: a brand-tinted pill with a full-strength icon */
+  /* Current page: a neutral fill, with the brand colour on the icon only */
   &.selectable.active {
     color: var(--nav-active-color);
     background-color: var(--nav-active-background);
@@ -73,6 +73,7 @@
   }
   &.selectable.active svg {
     opacity: 1;
+    color: var(--dappnode-strong-main-color);
   }
 
   &.selectable svg {
