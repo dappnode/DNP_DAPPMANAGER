@@ -1,22 +1,63 @@
 import { Network } from "./stakers.js";
 
 export type DashboardSupportedNetwork =
-  | Network.Mainnet
-  | Network.Gnosis
-  | Network.Lukso
-  | Network.Hoodi
-  | Network.Sepolia;
+  Network.Mainnet | Network.Gnosis | Network.Lukso | Network.Hoodi | Network.Sepolia;
+
+/**
+ * - synced: at the chain head and ready to validate
+ * - syncing: making progress towards the head
+ * - waiting: blocked on the other client (an EC with no CC driving it, a CC waiting for its EC)
+ * - stalled: not at the head and not progressing, e.g. no peers
+ */
+export type ClientSyncState = "synced" | "syncing" | "waiting" | "stalled";
+
+/** One line of the details behind a client's status, already formatted for display */
+export type ClientDetail = { label: string; value: string };
 
 export type ClientData = {
   name: string;
+  state: ClientSyncState;
+  /** Same as state === "synced", kept for older consumers of this API */
   isSynced: boolean;
+  /** Execution block number, or consensus slot */
   currentBlock: number;
+  /** 0-100, kept for older consumers of this API: 100 when synced, 0 when unknown */
   progress: number;
   peers: number;
+  /** What the client is doing while not synced, e.g. "Downloading state" */
+  phase?: string;
+  /** Progress of the current phase, 0-99, or null when the client gives no way to measure it */
+  phaseProgress?: number | null;
+  /**
+   * How far the client is behind the chain head, when known. `count` is left out when only the time is
+   * known, and `approximate` marks a count estimated from that time.
+   */
+  behind?: { count?: number; unit: "blocks" | "slots"; seconds?: number; approximate?: boolean };
+  /** Estimated seconds until the current phase ends, when it can be estimated */
+  etaSeconds?: number;
+  /** Work still running after the client reached the head, e.g. "Indexing transactions" */
+  background?: string;
+  /** Problems worth flagging, e.g. "No peers" */
+  issues?: string[];
+  /** Values behind the status, for troubleshooting, in display order. Unknown values are left out */
+  details?: ClientDetail[];
 } | null;
 
+/**
+ * - starting: the container runs but its API does not answer yet (checkpoint or snapshot download, database opening)
+ * - stopped: the container is not running
+ * - unresponsive: the container runs but the API timed out, e.g. busy syncing
+ */
+export type ClientErrorReason = "starting" | "stopped" | "unresponsive";
+
 export type ClientError = {
+  /** Short description of what went wrong, e.g. "Connection refused" or "HTTP 503" */
   error: string;
+  reason?: ClientErrorReason;
+  /** What a client that does not answer yet reports it is doing, e.g. "Downloading snapshot" */
+  phase?: string;
+  /** Progress of that phase, 0-99, or null when it cannot be measured */
+  phaseProgress?: number | null;
 };
 
 export type ClientResult = ClientData | ClientError;

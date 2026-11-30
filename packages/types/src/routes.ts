@@ -1,6 +1,5 @@
 import {
   AutoUpdateDataView,
-  ChainData,
   VpnDeviceCredentials,
   VpnDevice,
   HostDiagnoseItem,
@@ -127,12 +126,6 @@ export interface Routes {
    * when the response of POST /full-backup was lost
    */
   fullBackupStatus: () => Promise<FullBackupStatus>;
-
-  /**
-   * Returns chain data for all installed packages declared as chains
-   * Result is cached for 5 seconds across all consumers
-   */
-  chainDataGet(): Promise<ChainData[]>;
 
   /**
    * Used to test different IPFS timeout parameters live from the ADMIN UI.
@@ -999,7 +992,6 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   fullBackupPendingDiscard: { log: true },
   fullBackupUploadDiscard: { log: true },
   fullBackupStatus: {},
-  chainDataGet: {},
   changeIpfsTimeout: {},
   cleanCache: {},
   cleanDb: {},

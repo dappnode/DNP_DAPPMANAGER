@@ -13,6 +13,7 @@ export * from "./notifications.js";
 export * from "./beaconBackup.js";
 export * from "./fullBackup.js";
 export * from "./stakingDashboard.js";
+export * from "./nodes.js";
 
 // utils
 export * from "./utils/index.js";
