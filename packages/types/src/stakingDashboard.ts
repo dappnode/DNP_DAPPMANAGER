@@ -11,6 +11,9 @@ export type DashboardSupportedNetwork =
  */
 export type ClientSyncState = "synced" | "syncing" | "waiting" | "stalled";
 
+/** One line of the details behind a client's status, already formatted for display */
+export type ClientDetail = { label: string; value: string };
+
 export type ClientData = {
   name: string;
   state: ClientSyncState;
@@ -33,8 +36,8 @@ export type ClientData = {
   background?: string;
   /** Problems worth flagging, e.g. "No peers" */
   issues?: string[];
-  /** Raw values behind the status, for troubleshooting */
-  details?: Record<string, string | number | boolean | null>;
+  /** Values behind the status, for troubleshooting, in display order. Unknown values are left out */
+  details?: ClientDetail[];
 } | null;
 
 /**
@@ -45,6 +48,7 @@ export type ClientData = {
 export type ClientErrorReason = "starting" | "stopped" | "unresponsive";
 
 export type ClientError = {
+  /** Short description of what went wrong, e.g. "Connection refused" or "HTTP 503" */
   error: string;
   reason?: ClientErrorReason;
 };

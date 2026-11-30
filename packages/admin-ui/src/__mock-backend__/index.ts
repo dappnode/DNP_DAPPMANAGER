@@ -134,7 +134,12 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         progress: 100,
         peers: 50,
         background: "Indexing transactions",
-        details: { latestBlock: 23648945, latestBlockAgeSeconds: 8, targetBlock: 23648945, ethSyncing: false }
+        details: [
+          { label: "Latest block", value: "23,648,945, 8 s old" },
+          { label: "Chain head", value: "23,648,945" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Sync position", value: "23,648,945 of 23,648,945" }
+        ]
       },
       cc: {
         name: "Nimbus",
@@ -143,7 +148,15 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         currentBlock: 12875373,
         progress: 100,
         peers: 40,
-        details: { headSlot: 12875373, wallSlot: 12875374, isSyncing: false, isOptimistic: false }
+        details: [
+          { label: "Head slot", value: "12,875,373" },
+          { label: "Current slot", value: "12,875,374" },
+          { label: "Slots behind", value: "1" },
+          { label: "Reports syncing", value: "No" },
+          { label: "Optimistic", value: "No" },
+          { label: "Execution client online", value: "Yes" },
+          { label: "Execution block at head", value: "23,648,945" }
+        ]
       }
     },
     gnosis: {
@@ -156,7 +169,12 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         peers: 25,
         phase: "Downloading state",
         phaseProgress: 43,
-        etaSeconds: 9000
+        etaSeconds: 9000,
+        details: [
+          { label: "Latest block", value: "Genesis" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Sync position", value: "0 of 42,515,307" }
+        ]
       },
       cc: {
         name: "Teku",
@@ -178,7 +196,12 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         progress: 0,
         peers: 30,
         phase: "Healing state",
-        phaseProgress: null
+        phaseProgress: null,
+        details: [
+          { label: "Latest block", value: "1,480,848, 3 d 4 h old" },
+          { label: "Chain head", value: "1,519,200" },
+          { label: "Reports syncing", value: "No" }
+        ]
       },
       cc: {
         name: "Prysm",
@@ -190,11 +213,18 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         phase: "Syncing the beacon chain",
         phaseProgress: 62,
         behind: { count: 3200, unit: "slots", seconds: 38400 },
-        etaSeconds: 1500
+        etaSeconds: 1500,
+        details: [
+          { label: "Head slot", value: "1,592,925" },
+          { label: "Current slot", value: "1,596,125" },
+          { label: "Slots behind", value: "3,200" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Optimistic", value: "No" }
+        ]
       }
     },
     sepolia: {
-      ec: { error: "Failed to fetch RPC: fetch failed", reason: "starting" },
+      ec: { error: "Connection refused", reason: "starting" },
       cc: {
         name: "Lighthouse",
         state: "stalled",

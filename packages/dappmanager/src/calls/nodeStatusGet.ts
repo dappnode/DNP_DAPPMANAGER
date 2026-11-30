@@ -11,7 +11,7 @@ import {
 import { evaluateConsensus, fetchConsensus } from "../nodeSyncStatus/consensus.js";
 import { ConsensusContext, evaluateExecution, fetchExecution } from "../nodeSyncStatus/execution.js";
 import { progressTracker } from "../nodeSyncStatus/progressTracker.js";
-import { isConnectionError } from "../nodeSyncStatus/utils.js";
+import { ClientResponseError, describeConnectionError, isConnectionError } from "../nodeSyncStatus/utils.js";
 import { consensusClientsGetByNetworks } from "./consensusClientGet.js";
 import { executionClientsGetByNetworks } from "./executionClientGet.js";
 
@@ -65,6 +65,20 @@ async function getErrorReason(
   return undefined;
 }
 
+/**
+ * A short description for the dashboard. The full message, which for a parser or type error can quote
+ * the response, only goes to the logs.
+ */
+function describeError(error: unknown): string {
+  if (error instanceof TimeoutError) return `No answer within ${CLIENT_TIMEOUT_MS / 1000} s`;
+  if (error instanceof ClientResponseError) return error.message;
+  const connectionError = describeConnectionError(error);
+  if (connectionError) return connectionError;
+  // fetch() rejects with this TypeError for network failures other than the ones named above
+  if (error instanceof TypeError && error.message === "fetch failed") return "Request failed";
+  return "Unexpected response from the client";
+}
+
 async function toClientError(
   network: DashboardSupportedNetwork,
   layer: "execution" | "consensus",
@@ -75,7 +89,7 @@ async function toClientError(
   const getClients = layer === "execution" ? executionClientsGetByNetworks : consensusClientsGetByNetworks;
   const dnpName = (await getClients({ networks: [network] }))[network];
   const reason = await getErrorReason(dnpName, error);
-  return { error: `Failed to fetch RPC: ${message}`, ...(reason ? { reason } : {}) };
+  return { error: describeError(error), ...(reason ? { reason } : {}) };
 }
 
 async function getNodeStatus(network: DashboardSupportedNetwork): Promise<{ ec: ClientResult; cc: ClientResult }> {
