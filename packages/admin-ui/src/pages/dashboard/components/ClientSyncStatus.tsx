@@ -97,7 +97,7 @@ const ErrorBadge = ({ id, error }: { id: string; error: ClientError }) => {
       }
       placement="top"
     >
-      <div>
+      <div className="status-stack">
         <div>
           <MdInfoOutline className="tooltip-icon" />
         </div>
@@ -109,9 +109,9 @@ const ErrorBadge = ({ id, error }: { id: string; error: ClientError }) => {
 
 const SyncBadge = ({ id, data, layer }: { id: string; data: Data; layer: "execution" | "consensus" }) => {
   const badge = stateBadges[data.state] ?? stateBadges[data.isSynced ? "synced" : "syncing"];
-  const position = layer === "consensus" ? `Slot ${data.currentBlock}` : `Block #${data.currentBlock}`;
+  const position = `${layer === "consensus" ? "SLOT" : "BLOCK"} ${data.currentBlock.toLocaleString("en-US")}`;
   const content = (
-    <div>
+    <div className="status-stack">
       <div>{position}</div>
       <div className={`badge-status ${badge.className}`}>{badge.label}</div>
     </div>
@@ -180,9 +180,12 @@ export const ClientSyncStatus = ({
           ) : (
             <div />
           )}
-          <div className="network-stat-col">
+          <div className="network-stat-col status-col">
             {!result ? (
-              <div className="badge-status waiting">Not installed</div>
+              <div className="status-stack">
+                <div>&nbsp;</div>
+                <div className="badge-status waiting">Not installed</div>
+              </div>
             ) : error ? (
               <ErrorBadge id={`${id}-error`} error={error} />
             ) : data ? (
