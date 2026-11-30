@@ -1,6 +1,6 @@
-import { ClientData, DashboardSupportedNetwork } from "@dappnode/types";
+import { ClientData, ClientDetail, DashboardSupportedNetwork } from "@dappnode/types";
 import { ProgressTracker } from "./progressTracker.js";
-import { fetchJson, fetchOptional, syncingPercent, toNumber } from "./utils.js";
+import { fetchJson, fetchOptional, formatNumber, syncingPercent, toNumber, yesNo } from "./utils.js";
 
 /** Slots the CC head may trail the wall clock and still count as at the head (missed slots are normal) */
 export const CC_HEAD_TOLERANCE_SLOTS = 8;
@@ -105,15 +105,21 @@ export function evaluateConsensus(
   if (peers === 0) issues.push("No peers");
   if (syncing.el_offline) issues.push("Execution client offline");
 
-  const details = {
-    headSlot,
-    wallSlot,
-    syncDistance,
-    isSyncing: syncing.is_syncing,
-    isOptimistic: syncing.is_optimistic ?? null,
-    elOffline: syncing.el_offline ?? null,
-    headExecutionBlock: raw.headExecutionBlock
-  };
+  const details: ClientDetail[] = [
+    { label: "Head slot", value: formatNumber(headSlot) },
+    ...(wallSlot !== null ? [{ label: "Current slot", value: formatNumber(wallSlot) }] : []),
+    { label: "Slots behind", value: formatNumber(slotsBehind) },
+    { label: "Reports syncing", value: yesNo(syncing.is_syncing) },
+    ...(typeof syncing.is_optimistic === "boolean"
+      ? [{ label: "Optimistic", value: yesNo(syncing.is_optimistic) }]
+      : []),
+    ...(typeof syncing.el_offline === "boolean"
+      ? [{ label: "Execution client online", value: yesNo(!syncing.el_offline) }]
+      : []),
+    ...(raw.headExecutionBlock !== null
+      ? [{ label: "Execution block at head", value: formatNumber(raw.headExecutionBlock) }]
+      : [])
+  ];
   const base = { name: raw.name, currentBlock: headSlot, peers, details, ...(issues.length ? { issues } : {}) };
   const executionTarget = atHead ? raw.headExecutionBlock : null;
 

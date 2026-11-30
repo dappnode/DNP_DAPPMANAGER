@@ -97,4 +97,19 @@ describe("nodeSyncStatus > consensus", () => {
     expect(result.data.behind).to.deep.equal({ count: 40, unit: "slots" });
     expect(result.data.phaseProgress).to.equal(null);
   });
+
+  it("gives readable details, leaving out what the client does not report", () => {
+    const result = evaluateConsensus(
+      raw({ is_optimistic: undefined, el_offline: undefined }, { headExecutionBlock: null }),
+      nowMs,
+      new ProgressTracker(),
+      "cc"
+    );
+    expect(result.data.details).to.deep.equal([
+      { label: "Head slot", value: "1,000,000" },
+      { label: "Current slot", value: "1,000,000" },
+      { label: "Slots behind", value: "0" },
+      { label: "Reports syncing", value: "No" }
+    ]);
+  });
 });

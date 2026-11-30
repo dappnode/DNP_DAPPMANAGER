@@ -219,6 +219,35 @@ describe("nodeSyncStatus > execution", () => {
     });
   });
 
+  describe("details", () => {
+    it("are readable lines, never the raw eth_syncing object", () => {
+      const syncing = {
+        startingBlock: "0x0",
+        currentBlock: hex(19_950_000),
+        highestBlock: hex(20_000_000),
+        stages: [{ name: "Execution", block: hex(19_950_000) }]
+      };
+      const result = evaluate(
+        raw({ name: "reth", kind: "reth", syncing, head: { number: 19_950_000, timestamp: now - 600 } }),
+        ccAtHead
+      );
+      expect(result.details).to.deep.equal([
+        { label: "Latest block", value: "19,950,000, 10 min old" },
+        { label: "Chain head", value: "20,000,000" },
+        { label: "Reports syncing", value: "Yes" },
+        { label: "Sync position", value: "19,950,000 of 20,000,000" }
+      ]);
+    });
+
+    it("leave out what is unknown and name the genesis block", () => {
+      const result = evaluate(raw({ head: { number: 0, timestamp: 1_438_269_973 } }), ccUnreachable);
+      expect(result.details).to.deep.equal([
+        { label: "Latest block", value: "Genesis" },
+        { label: "Reports syncing", value: "No" }
+      ]);
+    });
+  });
+
   it("is stalled with no peers", () => {
     const result = evaluate(raw({ peers: 0, head: { number: 19_000_000, timestamp: now - 9999 } }), ccAtHead);
     expect(result.state).to.equal("stalled");

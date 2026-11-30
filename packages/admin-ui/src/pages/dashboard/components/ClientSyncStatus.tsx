@@ -2,7 +2,14 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { OverlayTrigger, ProgressBar, Tooltip } from "react-bootstrap";
 import { MdInfoOutline, MdWarningAmber } from "react-icons/md";
-import { ClientData, ClientError, ClientErrorReason, ClientResult, ClientSyncState } from "@dappnode/types";
+import {
+  ClientData,
+  ClientDetail,
+  ClientError,
+  ClientErrorReason,
+  ClientResult,
+  ClientSyncState
+} from "@dappnode/types";
 import { relativePath as packagesRelativePath } from "pages/packages";
 import { isClientError } from "hooks/useNetworkStats";
 import { capitalize } from "utils/strings";
@@ -55,14 +62,17 @@ export function describeSync(data: Data): string {
   return parts.join(" · ");
 }
 
-const DetailsTooltipContent = ({ data }: { data: Data }) => (
-  <div className="sync-details-tooltip">
-    {Object.entries(data.details ?? {}).map(([key, value]) => (
-      <div key={key}>
-        {key}: {String(value)}
-      </div>
-    ))}
-  </div>
+const DetailsTable = ({ details }: { details: ClientDetail[] }) => (
+  <table className="sync-details-table">
+    <tbody>
+      {details.map(({ label, value }) => (
+        <tr key={label}>
+          <th>{label}</th>
+          <td>{value}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
 );
 
 const ClientName = ({ dnpName, result }: { dnpName: string | null; result: ClientResult | null }) => {
@@ -80,9 +90,9 @@ const ErrorBadge = ({ id, error }: { id: string; error: ClientError }) => {
   return (
     <OverlayTrigger
       overlay={
-        <Tooltip id={id}>
-          {badge ? `${badge.explanation} ` : ""}
-          {error.error}
+        <Tooltip id={id} className="sync-details">
+          {badge && <div>{badge.explanation}</div>}
+          <div className="sync-error-message">{error.error}</div>
         </Tooltip>
       }
       placement="top"
@@ -100,12 +110,25 @@ const ErrorBadge = ({ id, error }: { id: string; error: ClientError }) => {
 const SyncBadge = ({ id, data, layer }: { id: string; data: Data; layer: "execution" | "consensus" }) => {
   const badge = stateBadges[data.state] ?? stateBadges[data.isSynced ? "synced" : "syncing"];
   const position = layer === "consensus" ? `Slot ${data.currentBlock}` : `Block #${data.currentBlock}`;
+  const content = (
+    <div>
+      <div>{position}</div>
+      <div className={`badge-status ${badge.className}`}>{badge.label}</div>
+    </div>
+  );
+  // Details from an older API version were a record of raw values: those are not shown
+  const details = Array.isArray(data.details) ? data.details : [];
+  if (details.length === 0) return content;
   return (
-    <OverlayTrigger overlay={<Tooltip id={id}>{<DetailsTooltipContent data={data} />}</Tooltip>} placement="top">
-      <div>
-        <div>{position}</div>
-        <div className={`badge-status ${badge.className}`}>{badge.label}</div>
-      </div>
+    <OverlayTrigger
+      overlay={
+        <Tooltip id={id} className="sync-details">
+          <DetailsTable details={details} />
+        </Tooltip>
+      }
+      placement="top"
+    >
+      {content}
     </OverlayTrigger>
   );
 };

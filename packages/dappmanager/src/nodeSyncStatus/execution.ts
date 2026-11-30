@@ -1,4 +1,4 @@
-import { ClientData, DashboardSupportedNetwork } from "@dappnode/types";
+import { ClientData, ClientDetail, DashboardSupportedNetwork } from "@dappnode/types";
 import {
   describeBackgroundWork,
   EthSyncingObject,
@@ -9,7 +9,17 @@ import {
 } from "./executionClients.js";
 import { MetricSample, parsePrometheus } from "./prometheus.js";
 import { ProgressTracker } from "./progressTracker.js";
-import { fetchJson, fetchOptional, syncingPercent, toNumber } from "./utils.js";
+import {
+  ClientResponseError,
+  fetchJson,
+  fetchOptional,
+  formatDuration,
+  formatNumber,
+  shortMessage,
+  syncingPercent,
+  toNumber,
+  yesNo
+} from "./utils.js";
 
 /** Blocks the EC head may trail the CC head and still count as synced */
 export const EC_HEAD_TOLERANCE_BLOCKS = 32;
@@ -57,8 +67,11 @@ async function ecRpc<T>(network: DashboardSupportedNetwork, method: string, para
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", method, params, id: 1 })
-  })) as { result?: T; error?: { message: string } };
-  if (data.error) throw new Error(`${method} failed: ${data.error.message}`);
+  })) as { result?: T; error?: { message?: unknown } };
+  if (data.error) {
+    const message = typeof data.error.message === "string" ? `: ${shortMessage(data.error.message)}` : "";
+    throw new ClientResponseError(`${method} failed${message}`);
+  }
   return data.result as T;
 }
 
@@ -89,7 +102,7 @@ export async function fetchExecution(network: DashboardSupportedNetwork, nowMs: 
     ecRpc<string>(network, "net_peerCount"),
     ecRpc<{ number: string; timestamp: string } | null>(network, "eth_getBlockByNumber", ["latest", false])
   ]);
-  if (!block) throw new Error("eth_getBlockByNumber returned no latest block");
+  if (!block) throw new ClientResponseError("eth_getBlockByNumber returned no latest block");
   const name = version.split("/")[0];
   const kind = getExecutionClientKind(name);
   const head = { number: toNumber(block.number) ?? 0, timestamp: toNumber(block.timestamp) ?? 0 };
@@ -125,12 +138,7 @@ export function evaluateExecution(
   const isNearTarget = target === null || target - head.number <= EC_HEAD_TOLERANCE_BLOCKS;
 
   const issues = [...new Set([...(peers === 0 ? ["No peers"] : []), ...raw.healthIssues])];
-  const details = {
-    latestBlock: head.number,
-    latestBlockAgeSeconds: headAgeSeconds,
-    targetBlock: target,
-    ethSyncing: syncing === false ? false : JSON.stringify(syncing)
-  };
+  const details = getExecutionDetails(raw, headAgeSeconds, target);
   const base = { name: raw.name, currentBlock: head.number, peers, details, ...(issues.length ? { issues } : {}) };
 
   if (isFresh && isNearTarget) {
@@ -225,6 +233,27 @@ export function evaluateExecution(
     behind,
     ...(etaSeconds !== undefined ? { etaSeconds } : {})
   });
+}
+
+/** What the status is based on, as readable lines: never the raw eth_syncing object, which can be long */
+function getExecutionDetails(raw: ExecutionRaw, headAgeSeconds: number, target: number | null): ClientDetail[] {
+  const { head, syncing } = raw;
+  const details: ClientDetail[] = [
+    {
+      label: "Latest block",
+      value: head.number > 0 ? `${formatNumber(head.number)}, ${formatDuration(headAgeSeconds)} old` : "Genesis"
+    }
+  ];
+  if (target !== null) details.push({ label: "Chain head", value: formatNumber(target) });
+  details.push({ label: "Reports syncing", value: yesNo(syncing !== false) });
+  if (syncing !== false) {
+    const current = toNumber(syncing.currentBlock);
+    const highest = toNumber(syncing.highestBlock);
+    if (current !== null && highest !== null && highest > 0) {
+      details.push({ label: "Sync position", value: `${formatNumber(current)} of ${formatNumber(highest)}` });
+    }
+  }
+  return details;
 }
 
 /** A client that is not synced and has no peers cannot progress, whatever phase it is in */
