@@ -382,22 +382,6 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@dappnode/chains@workspace:^0.1.0, @dappnode/chains@workspace:packages/chains":
-  version: 0.0.0-use.local
-  resolution: "@dappnode/chains@workspace:packages/chains"
-  dependencies:
-    "@dappnode/dockerapi": "workspace:^0.1.0"
-    "@dappnode/logger": "workspace:^0.1.0"
-    "@dappnode/types": "workspace:^0.1.0"
-    "@dappnode/utils": "workspace:^0.1.0"
-    "@types/mocha": "npm:^10.0.10"
-    "@types/sinon": "npm:^22.0.2"
-    mocha: "npm:^12.0.3"
-    sinon: "npm:^22.1.0"
-    typescript: "npm:5.9.3"
-  languageName: unknown
-  linkType: soft
-
 "@dappnode/common@workspace:^0.1.0, @dappnode/common@workspace:packages/common":
   version: 0.0.0-use.local
   resolution: "@dappnode/common@workspace:packages/common"
@@ -454,7 +438,6 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@dappnode/dappmanager@workspace:packages/dappmanager"
   dependencies:
-    "@dappnode/chains": "workspace:^0.1.0"
     "@dappnode/common": "workspace:^0.1.0"
     "@dappnode/daemons": "workspace:^0.1.0"
     "@dappnode/db": "workspace:^0.1.0"

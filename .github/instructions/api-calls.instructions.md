@@ -7,17 +7,16 @@ applyTo: "packages/types/src/routes.ts,packages/dappmanager/src/calls/**/*.ts,pa
 - **Definition:** A frontend-backend API call is any function that fetches or sends data between the frontend (`admin-ui`) and backend (`dappmanager`), e.g., REST, GraphQL, or RPC endpoints.
 
 ### 1. Define API Call Logic
-- Create a new file under `packages/dappmanager/src/calls/` with a descriptive, camelCase name (e.g., `chainDataGet.ts`).
+- Create a new file under `packages/dappmanager/src/calls/` with a descriptive, camelCase name (e.g., `getHostUptime.ts`).
 - If logic becomes complex or reusable, import code from shared modules instead of implementing all logic in `dappmanager`.
 
 **Example:**
 ```ts
-// packages/dappmanager/src/calls/chainDataGet.ts
-import { getChainsData } from "@dappnode/chains";
-import { ChainData } from "@dappnode/types";
+// packages/dappmanager/src/calls/getHostUptime.ts
+import { shellHost } from "@dappnode/utils";
 
-export async function chainDataGet(): Promise<ChainData[]> {
-  return await getChainsData();
+export async function getHostUptime(): Promise<string> {
+  return await shellHost("uptime -- -p");
 }
 
 ```
@@ -29,7 +28,7 @@ export async function chainDataGet(): Promise<ChainData[]> {
 **Example:**
 ```ts
 // packages/types/src/routes.ts
-  chainDataGet(): Promise<ChainData[]>;
+  getHostUptime: () => Promise<string>;
 ```
 
 ### 3. Use the API Call in the Frontend
@@ -37,33 +36,24 @@ export async function chainDataGet(): Promise<ChainData[]> {
 
 **Example:**
 ```tsx
-// packages/admin-ui/src/hooks/chainData.tsx
+// packages/admin-ui/src/hooks/useHostUptime.tsx
 import { useApi } from "api";
-import { ChainData } from "@dappnode/types";
 import { useEffect } from "react";
 
 /**
- * Fetches chainData from api.chainDataGet() and repository status from redux
- *
- * Common function for
- * - top nav bar dropdown chains
- * - Dashboard chains
+ * Fetches the host uptime from api.getHostUptime() and refreshes it every minute
  */
-export function useChainData(): ChainData[] {
-  const chainDataRes = useApi.chainDataGet();
+export function useHostUptime(): string | undefined {
+  const hostUptime = useApi.getHostUptime();
 
   useEffect(() => {
-    const interval = setInterval(chainDataRes.revalidate, 5 * 1000);
+    const interval = setInterval(hostUptime.revalidate, 60 * 1000);
     return () => {
       clearInterval(interval);
     };
-  }, [chainDataRes]);
+  }, [hostUptime]);
 
-  if (!chainDataRes.data) {
-    return [];
-  }
-
-  return chainDataRes.data;
+  return hostUptime.data;
 }
 ```
 
