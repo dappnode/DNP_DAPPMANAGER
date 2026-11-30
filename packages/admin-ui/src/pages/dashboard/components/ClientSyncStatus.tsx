@@ -55,8 +55,13 @@ export function describeSync(data: Data): string {
   if (data.phase) parts.push(data.phase);
   if (typeof data.phaseProgress === "number") parts.push(`${data.phaseProgress}%`);
   if (data.behind) {
-    const duration = data.behind.seconds !== undefined ? ` (${formatDuration(data.behind.seconds)})` : "";
-    parts.push(`${data.behind.count.toLocaleString("en-US")} ${data.behind.unit} behind${duration}`);
+    const { count, unit, seconds, approximate } = data.behind;
+    if (count !== undefined) {
+      const duration = seconds !== undefined ? ` (${formatDuration(seconds)})` : "";
+      parts.push(`${approximate ? "about " : ""}${count.toLocaleString("en-US")} ${unit} behind${duration}`);
+    } else if (seconds !== undefined) {
+      parts.push(`${formatDuration(seconds)} behind`);
+    }
   }
   if (data.etaSeconds !== undefined) parts.push(`about ${formatDuration(data.etaSeconds)} left`);
   return parts.join(" · ");
@@ -133,13 +138,30 @@ const SyncBadge = ({ id, data, layer }: { id: string; data: Data; layer: "execut
   );
 };
 
-/** Progress of a client that is not synced: a measured bar, or a moving bar when there is nothing to measure */
-const SyncProgress = ({ data }: { data: Data }) => {
-  if (data.state !== "syncing") return null;
-  return typeof data.phaseProgress === "number" ? (
-    <ProgressBar animated now={data.phaseProgress} />
+/** A measured bar, or a moving bar when there is nothing to measure */
+const PhaseProgressBar = ({ progress }: { progress: number | null | undefined }) =>
+  typeof progress === "number" ? (
+    <ProgressBar animated now={progress} />
   ) : (
     <ProgressBar animated striped now={100} className="indeterminate" />
+  );
+
+/** Progress of a client that is not synced */
+const SyncProgress = ({ data }: { data: Data }) =>
+  data.state === "syncing" ? <PhaseProgressBar progress={data.phaseProgress} /> : null;
+
+/** What a client whose API does not answer yet says it is doing, e.g. downloading a snapshot before it starts */
+const StartingPhase = ({ error }: { error: ClientError }) => {
+  if (!error.phase) return null;
+  const percent = typeof error.phaseProgress === "number" ? ` · ${error.phaseProgress}%` : "";
+  return (
+    <>
+      <div className="client-sync-phase">
+        {error.phase}
+        {percent}
+      </div>
+      <PhaseProgressBar progress={error.phaseProgress} />
+    </>
   );
 };
 
@@ -199,6 +221,7 @@ export const ClientSyncStatus = ({
         <div className="client-sync-phase">{describeSync(data)}</div>
       )}
       {data && <SyncProgress data={data} />}
+      {error && <StartingPhase error={error} />}
       {data?.state === "synced" && data.background && (
         <div className="client-sync-background">{data.background} in the background</div>
       )}

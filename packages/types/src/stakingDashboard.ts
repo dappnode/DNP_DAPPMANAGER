@@ -28,8 +28,11 @@ export type ClientData = {
   phase?: string;
   /** Progress of the current phase, 0-99, or null when the client gives no way to measure it */
   phaseProgress?: number | null;
-  /** How far the client is behind the chain head, when known */
-  behind?: { count: number; unit: "blocks" | "slots"; seconds?: number };
+  /**
+   * How far the client is behind the chain head, when known. `count` is left out when only the time is
+   * known, and `approximate` marks a count estimated from that time.
+   */
+  behind?: { count?: number; unit: "blocks" | "slots"; seconds?: number; approximate?: boolean };
   /** Estimated seconds until the current phase ends, when it can be estimated */
   etaSeconds?: number;
   /** Work still running after the client reached the head, e.g. "Indexing transactions" */
@@ -51,6 +54,10 @@ export type ClientError = {
   /** Short description of what went wrong, e.g. "Connection refused" or "HTTP 503" */
   error: string;
   reason?: ClientErrorReason;
+  /** What a client that does not answer yet reports it is doing, e.g. "Downloading snapshot" */
+  phase?: string;
+  /** Progress of that phase, 0-99, or null when it cannot be measured */
+  phaseProgress?: number | null;
 };
 
 export type ClientResult = ClientData | ClientError;

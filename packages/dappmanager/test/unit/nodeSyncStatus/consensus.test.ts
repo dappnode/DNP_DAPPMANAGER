@@ -1,6 +1,6 @@
 import "mocha";
 import { expect } from "chai";
-import { ConsensusRaw, evaluateConsensus } from "../../../src/nodeSyncStatus/consensus.js";
+import { ConsensusRaw, evaluateConsensus, getSecondsPerSlot } from "../../../src/nodeSyncStatus/consensus.js";
 import { ProgressTracker } from "../../../src/nodeSyncStatus/progressTracker.js";
 
 const genesisTime = 1_600_000_000;
@@ -21,24 +21,23 @@ function raw(syncing: Partial<ConsensusRaw["syncing"]>, overrides: Partial<Conse
     },
     peers: 50,
     clock: { genesisTime, secondsPerSlot },
-    headExecutionBlock: 20_000_000,
     ...overrides
   };
 }
 
 describe("nodeSyncStatus > consensus", () => {
-  it("is synced at the head, validated and with its EC online, and gives the EC target", () => {
+  it("is synced at the head, validated and with its EC online, and gives the slot length", () => {
     const result = evaluateConsensus(raw({}), nowMs, new ProgressTracker(), "cc");
     expect(result.data.state).to.equal("synced");
     expect(result.atHead).to.equal(true);
-    expect(result.executionTarget).to.equal(20_000_000);
+    expect(result.secondsPerSlot).to.equal(12);
   });
 
-  it("waits for the EC while optimistic, still giving the EC target", () => {
+  it("waits for the EC while optimistic, still counting as at the head", () => {
     const result = evaluateConsensus(raw({ is_optimistic: true }), nowMs, new ProgressTracker(), "cc");
     expect(result.data.state).to.equal("waiting");
     expect(result.data.phase).to.equal("Waiting for the execution client to sync");
-    expect(result.executionTarget).to.equal(20_000_000);
+    expect(result.atHead).to.equal(true);
   });
 
   it("flags an offline EC", () => {
@@ -51,7 +50,7 @@ describe("nodeSyncStatus > consensus", () => {
     const result = evaluateConsensus(raw({ head_slot: String(wallSlot - 500) }), nowMs, new ProgressTracker(), "cc");
     expect(result.data.state).to.equal("syncing");
     expect(result.data.behind).to.deep.equal({ count: 500, unit: "slots", seconds: 6000 });
-    expect(result.executionTarget).to.equal(null);
+    expect(result.atHead).to.equal(false);
   });
 
   it("is synced within the slot tolerance even if is_syncing flickers", () => {
@@ -100,7 +99,7 @@ describe("nodeSyncStatus > consensus", () => {
 
   it("gives readable details, leaving out what the client does not report", () => {
     const result = evaluateConsensus(
-      raw({ is_optimistic: undefined, el_offline: undefined }, { headExecutionBlock: null }),
+      raw({ is_optimistic: undefined, el_offline: undefined }),
       nowMs,
       new ProgressTracker(),
       "cc"
@@ -111,5 +110,21 @@ describe("nodeSyncStatus > consensus", () => {
       { label: "Slots behind", value: "0" },
       { label: "Reports syncing", value: "No" }
     ]);
+  });
+
+  describe("getSecondsPerSlot", () => {
+    it("reads SLOT_DURATION_MS, which newer specs define instead of SECONDS_PER_SLOT", () => {
+      expect(getSecondsPerSlot({ SLOT_DURATION_MS: "12000" })).to.equal(12);
+      expect(getSecondsPerSlot({ SLOT_DURATION_MS: "5000", SECONDS_PER_SLOT: "12" })).to.equal(5);
+    });
+
+    it("falls back to SECONDS_PER_SLOT for older clients", () => {
+      expect(getSecondsPerSlot({ SECONDS_PER_SLOT: "5" })).to.equal(5);
+    });
+
+    it("is null when the spec gives neither", () => {
+      expect(getSecondsPerSlot({})).to.equal(null);
+      expect(getSecondsPerSlot({ SLOT_DURATION_MS: "0" })).to.equal(null);
+    });
   });
 });
