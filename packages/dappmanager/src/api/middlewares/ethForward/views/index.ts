@@ -58,15 +58,6 @@ export function noEthAndIpfs(e: Error): string {
   );
 }
 
-export function ethSyncing(): string {
-  return base(
-    "Page Not Available",
-    `Please wait until the chain is synced to browse decentralized webs
-    <br />
-    Go to the ${a(adminUiUrl, "Admin UI")} to check the sync status`
-  );
-}
-
 export function unknownError(e: Error): string {
   return base("Page Not Available", `Unknown error`, e);
 }
