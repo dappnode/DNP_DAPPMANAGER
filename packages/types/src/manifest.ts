@@ -1,3 +1,4 @@
+import { NodesDeclaration } from "./nodes.js";
 import { NotificationsConfig } from "./notifications.js";
 import { SetupSchema, SetupTarget, SetupUiJson, SetupWizard } from "./setupWizard.js";
 
@@ -107,6 +108,9 @@ export interface Manifest {
 
   // notifications
   notifications?: NotificationsConfig;
+
+  /** Nodes this package runs, keyed by compose service name */
+  nodes?: NodesDeclaration;
 }
 
 /** Where upstream bump tooling looks for new versions; `docker` when omitted. */

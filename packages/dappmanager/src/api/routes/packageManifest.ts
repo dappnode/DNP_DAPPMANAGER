@@ -63,6 +63,7 @@ export const packageManifest = wrapHandler<Params>(async (req, res) => {
     "bugs",
     "license",
     "notifications",
+    "nodes",
     "avatarUrl"
   ]);
 
