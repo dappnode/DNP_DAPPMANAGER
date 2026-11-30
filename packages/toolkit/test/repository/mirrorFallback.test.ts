@@ -143,6 +143,24 @@ describe("Mirror to IPFS fallback", () => {
     expect(requests).to.not.include(`${MIRROR}/${r.dirCid}/${MANIFEST}`);
   });
 
+  it("does not ask the mirror for files of a release it does not have", async () => {
+    const r = await release();
+    const manifestCar = await car([r.manifest.root], r.manifest.blocks);
+    const requests = mockFetch({
+      // The mirror listing is not routed, so it answers 404
+      [`${GATEWAY}/ipfs/${r.dirCid}?format=raw`]: () => new Response(Buffer.from(r.dirBytes)),
+      [`${GATEWAY}/ipfs/${r.manifest.root}?format=car`]: () => new Response(manifestCar)
+    });
+    const logs: string[] = [];
+
+    const manifest = await repository(() => true, logs).getManifestFromDir(r.dirCid.toString());
+
+    expect(manifest).to.deep.equal({ name: "test.dnp.dappnode.eth", version: "1.0.0" });
+    expect(requests.filter((url) => new URL(url).origin === MIRROR)).to.deep.equal([`${MIRROR}/${r.dirCid}/`]);
+    expect(logs.filter((line) => line.startsWith("warn:"))).to.deep.equal([]);
+    expect(logs).to.include(`debug: Mirror does not have ${r.dirCid}, using IPFS`);
+  });
+
   for (const [description, body] of [
     ["an object instead of an array", JSON.stringify({ files: [] })],
     ["entries without a numeric size", JSON.stringify([{ name: MANIFEST, size: "12" }])],

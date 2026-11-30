@@ -294,6 +294,8 @@ export class DappnodeRepository extends ApmRepository {
           name,
           listResult.packageCidStr,
           () => this.resolveFileCid(listResult, name),
+          // A release the mirror could not list is not on the mirror: do not ask it for each file
+          listResult.source === "mirror",
           maxLength
         )
       )
@@ -334,16 +336,18 @@ export class DappnodeRepository extends ApmRepository {
    * @param filename - Filename within the package (mirror routing).
    * @param packageCidStr - Package directory CID (mirror routing: /{packageCidStr}/{filename}).
    * @param resolveFileCid - Resolves the individual file CID, only called when the IPFS fallback is needed.
+   * @param listedByMirror - Whether the mirror listed this release. If not, the mirror is skipped.
    * @param maxLength - Maximum file size in bytes.
    */
   private async downloadReleaseAsset(
     filename: string,
     packageCidStr: string,
     resolveFileCid: () => Promise<string>,
+    listedByMirror: boolean,
     maxLength?: number
   ): Promise<string> {
-    // Provider 1: Mirror — try first if configured
-    if (this.isMirrorEnabled()) {
+    // Provider 1: Mirror — try first if it listed the release and is still enabled
+    if (listedByMirror && this.isMirrorEnabled()) {
       const mirrorCid = this.sanitizeIpfsPath(packageCidStr);
       const result = await this.mirrorProvider.fetchFile(mirrorCid, filename, { maxBytes: maxLength });
       if (result.status === "success") {
@@ -417,8 +421,8 @@ export class DappnodeRepository extends ApmRepository {
       const result = await this.mirrorProvider.fetchFileToPath(mirrorCid, filename, _path, {
         onProgress
       });
+      // The mirror provider has already logged the failure
       if (result.status === "success") return;
-      this.log("warn", `Mirror download of ${filename} failed (${result.reason}), falling back to IPFS`);
     }
 
     // Provider 2: IPFS — fallback (or primary when mirror is not configured)
@@ -505,7 +509,12 @@ export class DappnodeRepository extends ApmRepository {
         };
         return { source: "mirror", files, packageCidStr, ipfsEntries: lazyIpfsEntries };
       } catch (e) {
-        this.log("warn", `Mirror listing of ${packageCidStr} failed, falling back to IPFS: ${errorMessage(e)}`);
+        // Releases that were never published to the mirror (dev builds, other registries) are expected
+        if (e instanceof TransportError && e.status === 404) {
+          this.log("debug", `Mirror does not have ${packageCidStr}, using IPFS`);
+        } else {
+          this.log("warn", `Mirror listing of ${packageCidStr} failed, falling back to IPFS: ${errorMessage(e)}`);
+        }
       }
     }
 
