@@ -136,9 +136,9 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         background: "Indexing transactions",
         details: [
           { label: "Latest block", value: "23,648,945, 8 s old" },
-          { label: "Chain head", value: "23,648,945" },
           { label: "Reports syncing", value: "Yes" },
-          { label: "Sync position", value: "23,648,945 of 23,648,945" }
+          { label: "Sync position", value: "23,648,945 of 23,648,945" },
+          { label: "Package status report", value: "Yes" }
         ]
       },
       cc: {
@@ -154,8 +154,7 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
           { label: "Slots behind", value: "1" },
           { label: "Reports syncing", value: "No" },
           { label: "Optimistic", value: "No" },
-          { label: "Execution client online", value: "Yes" },
-          { label: "Execution block at head", value: "23,648,945" }
+          { label: "Execution client online", value: "Yes" }
         ]
       }
     },
@@ -173,7 +172,8 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         details: [
           { label: "Latest block", value: "Genesis" },
           { label: "Reports syncing", value: "Yes" },
-          { label: "Sync position", value: "0 of 42,515,307" }
+          { label: "Sync position", value: "0 of 42,515,307" },
+          { label: "Package status report", value: "Yes" }
         ]
       },
       cc: {
@@ -197,10 +197,11 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         peers: 30,
         phase: "Healing state",
         phaseProgress: null,
+        behind: { unit: "blocks", seconds: 273600, count: 22800, approximate: true },
         details: [
           { label: "Latest block", value: "1,480,848, 3 d 4 h old" },
-          { label: "Chain head", value: "1,519,200" },
-          { label: "Reports syncing", value: "No" }
+          { label: "Reports syncing", value: "No" },
+          { label: "Package status report", value: "Yes" }
         ]
       },
       cc: {
@@ -224,7 +225,7 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
       }
     },
     sepolia: {
-      ec: { error: "Connection refused", reason: "starting" },
+      ec: { error: "Connection refused", reason: "starting", phase: "Downloading snapshot", phaseProgress: 37 },
       cc: {
         name: "Lighthouse",
         state: "stalled",

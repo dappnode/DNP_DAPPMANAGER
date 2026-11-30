@@ -5,27 +5,24 @@ import {
   ClientErrorReason,
   ClientResult,
   DashboardSupportedNetwork,
-  Network,
-  NodeStatusByNetwork
+  NodeStatusByNetwork,
+  NodeStatusReport
 } from "@dappnode/types";
 import { evaluateConsensus, fetchConsensus } from "../nodeSyncStatus/consensus.js";
 import { ConsensusContext, evaluateExecution, fetchExecution } from "../nodeSyncStatus/execution.js";
 import { progressTracker } from "../nodeSyncStatus/progressTracker.js";
-import { ClientResponseError, describeConnectionError, isConnectionError } from "../nodeSyncStatus/utils.js";
+import { getNodeDeclaration, getNodeStatusReport, toPort } from "../nodeSyncStatus/statusReport.js";
+import {
+  ClientResponseError,
+  describeConnectionError,
+  isConnectionError,
+  syncingPercent
+} from "../nodeSyncStatus/utils.js";
 import { consensusClientsGetByNetworks } from "./consensusClientGet.js";
 import { executionClientsGetByNetworks } from "./executionClientGet.js";
 
 /** Timeout in milliseconds for each individual client request group (EC or CC) */
 const CLIENT_TIMEOUT_MS = 5_000;
-
-/** Seconds per slot, which is also about the time per execution block */
-const SECONDS_PER_SLOT: Record<DashboardSupportedNetwork, number> = {
-  [Network.Mainnet]: 12,
-  [Network.Gnosis]: 5,
-  [Network.Lukso]: 12,
-  [Network.Hoodi]: 12,
-  [Network.Sepolia]: 12
-};
 
 class TimeoutError extends Error {}
 
@@ -82,34 +79,56 @@ function describeError(error: unknown): string {
 async function toClientError(
   network: DashboardSupportedNetwork,
   layer: "execution" | "consensus",
-  error: unknown
+  dnpName: string | null | undefined,
+  error: unknown,
+  report: NodeStatusReport | null = null
 ): Promise<ClientError> {
   const message = error instanceof Error ? error.message : String(error);
   logs.error(`Error fetching ${layer} client status for ${network}: ${message}`);
-  const getClients = layer === "execution" ? executionClientsGetByNetworks : consensusClientsGetByNetworks;
-  const dnpName = (await getClients({ networks: [network] }))[network];
   const reason = await getErrorReason(dnpName, error);
-  return { error: describeError(error), ...(reason ? { reason } : {}) };
+  // A client whose API is not up yet may still tell, through its package, what it is busy with
+  const startingPhase =
+    report?.state === "starting" && report.phase && reason !== "stopped"
+      ? {
+          phase: report.phase,
+          phaseProgress: report.progress !== undefined ? syncingPercent(report.progress, 100) : null
+        }
+      : {};
+  return { error: describeError(error), ...(reason ? { reason } : {}), ...startingPhase };
 }
 
 async function getNodeStatus(network: DashboardSupportedNetwork): Promise<{ ec: ClientResult; cc: ClientResult }> {
-  const [ccRaw, ecRaw] = await Promise.all([
-    settle(fetchConsensus(network)),
-    settle(fetchExecution(network, Date.now()))
+  const [ecDnpNames, ccDnpNames] = await Promise.all([
+    executionClientsGetByNetworks({ networks: [network] }),
+    consensusClientsGetByNetworks({ networks: [network] })
+  ]);
+  const ecDnpName = ecDnpNames[network];
+  const ccDnpName = ccDnpNames[network];
+
+  // Ports come from each package's own declaration; the defaults apply to packages that declare none
+  const ecRpcPort = toPort(getNodeDeclaration(ecDnpName, "execution")?.node.probe?.rpcPort);
+  const ccApiPort = toPort(getNodeDeclaration(ccDnpName, "consensus")?.node.probe?.apiPort);
+
+  const [ccRaw, ecRaw, ecReportRead] = await Promise.all([
+    settle(fetchConsensus(network, ccApiPort)),
+    settle(fetchExecution(network, ecRpcPort)),
+    settle(getNodeStatusReport(ecDnpName, "execution", Date.now()))
   ]);
   const nowMs = Date.now();
+  // The report only adds detail: without it the EC is still judged from its own JSON-RPC
+  const ecReport = ecReportRead.ok ? ecReportRead.value : null;
 
   // The EC is judged against the CC's view of the chain, so the CC is evaluated first
   const ccEvaluation = ccRaw.ok ? evaluateConsensus(ccRaw.value, nowMs, progressTracker, `${network}:cc`) : null;
   const ccContext: ConsensusContext = ccEvaluation
-    ? { reachable: true, atHead: ccEvaluation.atHead, executionTarget: ccEvaluation.executionTarget }
-    : { reachable: false, atHead: false, executionTarget: null };
+    ? { reachable: true, atHead: ccEvaluation.atHead, secondsPerSlot: ccEvaluation.secondsPerSlot }
+    : { reachable: false, atHead: false, secondsPerSlot: null };
 
   const [cc, ec] = await Promise.all([
-    ccEvaluation ? ccEvaluation.data : toClientError(network, "consensus", ccRaw.ok ? null : ccRaw.error),
+    ccEvaluation ? ccEvaluation.data : toClientError(network, "consensus", ccDnpName, ccRaw.ok ? null : ccRaw.error),
     ecRaw.ok
-      ? evaluateExecution(ecRaw.value, ccContext, SECONDS_PER_SLOT[network], nowMs, progressTracker, `${network}:ec`)
-      : toClientError(network, "execution", ecRaw.error)
+      ? evaluateExecution(ecRaw.value, ecReport, ccContext, nowMs, progressTracker, `${network}:ec`)
+      : toClientError(network, "execution", ecDnpName, ecRaw.error, ecReport)
   ]);
   return { ec, cc };
 }

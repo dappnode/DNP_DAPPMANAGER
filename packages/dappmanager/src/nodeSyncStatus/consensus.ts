@@ -6,7 +6,11 @@ import { fetchJson, fetchOptional, formatNumber, syncingPercent, toNumber, yesNo
 export const CC_HEAD_TOLERANCE_SLOTS = 8;
 const OPTIONAL_REQUEST_TIMEOUT_MS = 2_000;
 
-const ccBaseUrl = (network: DashboardSupportedNetwork) => `http://beacon-chain.${network}.dncore.dappnode:3500`;
+/** Beacon API port of a CC that does not declare one in its manifest */
+export const DEFAULT_CC_API_PORT = 3500;
+
+const ccBaseUrl = (network: DashboardSupportedNetwork, apiPort: number) =>
+  `http://beacon-chain.${network}.dncore.dappnode:${apiPort}`;
 
 export type ConsensusClock = { genesisTime: number; secondsPerSlot: number };
 
@@ -23,63 +27,66 @@ export type ConsensusRaw = {
   peers: number;
   /** Null if genesis or spec could not be read: then only sync_distance tells how far behind the CC is */
   clock: ConsensusClock | null;
-  /** Execution block number of the CC head, null if the CC cannot give it (anchor block missing, pre-merge, after Gloas) */
-  headExecutionBlock: number | null;
 };
 
 export type ConsensusEvaluation = {
   data: NonNullable<ClientData>;
   /** True if the CC head is at the wall clock, whether or not its EC has validated it */
   atHead: boolean;
-  /** Block the EC should be at, only given when the CC is at the head so the number is current */
-  executionTarget: number | null;
+  /** Slot length of the network, null if the CC's spec could not be read */
+  secondsPerSlot: number | null;
 };
 
-/** Genesis time and slot length never change, so they are read once per network */
-const clockCache = new Map<DashboardSupportedNetwork, ConsensusClock>();
+/** The spec is large and rarely changes, so the clock is read again only after this long (a client update can change it) */
+const CLOCK_MAX_AGE_MS = 60 * 60 * 1000;
+const clockCache = new Map<DashboardSupportedNetwork, { clock: ConsensusClock; readAtMs: number }>();
 
-async function getClock(network: DashboardSupportedNetwork): Promise<ConsensusClock | null> {
+async function getClock(network: DashboardSupportedNetwork, apiPort: number): Promise<ConsensusClock | null> {
   const cached = clockCache.get(network);
-  if (cached) return cached;
-  return fetchOptional(async (signal) => {
+  if (cached && Date.now() - cached.readAtMs < CLOCK_MAX_AGE_MS) return cached.clock;
+  const clock = await fetchOptional(async (signal) => {
     const [genesis, spec] = (await Promise.all([
-      fetchJson(`${ccBaseUrl(network)}/eth/v1/beacon/genesis`, { signal }),
-      fetchJson(`${ccBaseUrl(network)}/eth/v1/config/spec`, { signal })
-    ])) as [{ data: { genesis_time: string } }, { data: { SECONDS_PER_SLOT: string } }];
+      fetchJson(`${ccBaseUrl(network, apiPort)}/eth/v1/beacon/genesis`, { signal }),
+      fetchJson(`${ccBaseUrl(network, apiPort)}/eth/v1/config/spec`, { signal })
+    ])) as [{ data: { genesis_time: string } }, { data: Record<string, unknown> }];
     const genesisTime = toNumber(genesis.data.genesis_time);
-    const secondsPerSlot = toNumber(spec.data.SECONDS_PER_SLOT);
-    if (genesisTime === null || secondsPerSlot === null || secondsPerSlot <= 0) return null;
-    const clock = { genesisTime, secondsPerSlot };
-    clockCache.set(network, clock);
-    return clock;
+    const secondsPerSlot = getSecondsPerSlot(spec.data);
+    if (genesisTime === null || secondsPerSlot === null) return null;
+    return { genesisTime, secondsPerSlot };
   }, OPTIONAL_REQUEST_TIMEOUT_MS);
+  if (clock) clockCache.set(network, { clock, readAtMs: Date.now() });
+  // A failed refresh keeps the last known clock rather than losing the wall-clock check
+  return clock ?? cached?.clock ?? null;
 }
 
-async function getHeadExecutionBlock(network: DashboardSupportedNetwork): Promise<number | null> {
-  return fetchOptional(async (signal) => {
-    const block = (await fetchJson(`${ccBaseUrl(network)}/eth/v1/beacon/blinded_blocks/head`, { signal })) as {
-      data?: { message?: { body?: { execution_payload_header?: { block_number?: string } } } };
-    };
-    const blockNumber = toNumber(block.data?.message?.body?.execution_payload_header?.block_number);
-    return blockNumber !== null && blockNumber > 0 ? blockNumber : null;
-  }, OPTIONAL_REQUEST_TIMEOUT_MS);
+/**
+ * Slot length from the CC's spec. Newer specs give it in milliseconds as SLOT_DURATION_MS and no longer
+ * define SECONDS_PER_SLOT, which older clients still serve.
+ */
+export function getSecondsPerSlot(spec: Record<string, unknown>): number | null {
+  const milliseconds = toNumber(spec.SLOT_DURATION_MS);
+  if (milliseconds !== null && milliseconds > 0) return milliseconds / 1000;
+  const seconds = toNumber(spec.SECONDS_PER_SLOT);
+  return seconds !== null && seconds > 0 ? seconds : null;
 }
 
-export async function fetchConsensus(network: DashboardSupportedNetwork): Promise<ConsensusRaw> {
-  const base = ccBaseUrl(network);
-  const [version, syncing, peerCount, clock, headExecutionBlock] = await Promise.all([
+/** The CC is reached through the alias of its role, on the beacon API port its package declares */
+export async function fetchConsensus(
+  network: DashboardSupportedNetwork,
+  apiPort = DEFAULT_CC_API_PORT
+): Promise<ConsensusRaw> {
+  const base = ccBaseUrl(network, apiPort);
+  const [version, syncing, peerCount, clock] = await Promise.all([
     fetchJson(`${base}/eth/v1/node/version`) as Promise<{ data: { version: string } }>,
     fetchJson(`${base}/eth/v1/node/syncing`) as Promise<{ data: ConsensusRaw["syncing"] }>,
     fetchJson(`${base}/eth/v1/node/peer_count`) as Promise<{ data: { connected: string } }>,
-    getClock(network),
-    getHeadExecutionBlock(network)
+    getClock(network, apiPort)
   ]);
   return {
     name: version.data.version.split("/")[0],
     syncing: syncing.data,
     peers: toNumber(peerCount.data.connected) ?? 0,
-    clock,
-    headExecutionBlock
+    clock
   };
 }
 
@@ -115,13 +122,10 @@ export function evaluateConsensus(
       : []),
     ...(typeof syncing.el_offline === "boolean"
       ? [{ label: "Execution client online", value: yesNo(!syncing.el_offline) }]
-      : []),
-    ...(raw.headExecutionBlock !== null
-      ? [{ label: "Execution block at head", value: formatNumber(raw.headExecutionBlock) }]
       : [])
   ];
   const base = { name: raw.name, currentBlock: headSlot, peers, details, ...(issues.length ? { issues } : {}) };
-  const executionTarget = atHead ? raw.headExecutionBlock : null;
+  const secondsPerSlot = clock?.secondsPerSlot ?? null;
 
   if (atHead) {
     tracker.reset(trackerKey);
@@ -129,11 +133,11 @@ export function evaluateConsensus(
       const phase = syncing.el_offline ? "Execution client offline" : "Waiting for the execution client to sync";
       return {
         atHead,
-        executionTarget,
+        secondsPerSlot,
         data: { ...base, state: "waiting", isSynced: false, progress: 0, phase, phaseProgress: null }
       };
     }
-    return { atHead, executionTarget, data: { ...base, state: "synced", isSynced: true, progress: 100 } };
+    return { atHead, secondsPerSlot, data: { ...base, state: "synced", isSynced: true, progress: 100 } };
   }
 
   const behind = {
@@ -145,7 +149,7 @@ export function evaluateConsensus(
   if (peers === 0) {
     return {
       atHead,
-      executionTarget,
+      secondsPerSlot,
       data: { ...base, state: "stalled", isSynced: false, progress: 0, phase: "No peers", phaseProgress: null, behind }
     };
   }
@@ -158,7 +162,7 @@ export function evaluateConsensus(
   if (observation.isStalled) {
     return {
       atHead,
-      executionTarget,
+      secondsPerSlot,
       data: {
         ...base,
         state: "stalled",
@@ -178,7 +182,7 @@ export function evaluateConsensus(
 
   return {
     atHead,
-    executionTarget,
+    secondsPerSlot,
     data: {
       ...base,
       state: "syncing",
