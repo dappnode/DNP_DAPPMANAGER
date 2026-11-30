@@ -160,6 +160,74 @@
         "monero": "Must have a Monero API exposed internally at port 18081. Uses the NPM package `monero-rpc`"
       }
     },
+    "nodes": {
+      "type": "object",
+      "description": "Nodes this DAppNode Package runs, keyed by compose service name. The dappmanager uses it to know which role a service can hold, how to probe it and where its status report comes from. Unknown fields and values are ignored",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["role", "probe"],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "Role the node can hold: execution, consensus, node or validator",
+            "examples": ["execution", "consensus", "node", "validator"]
+          },
+          "network": {
+            "type": "string",
+            "description": "Network the node runs on. Usually set by each variant's manifest",
+            "examples": ["mainnet", "gnosis", "hoodi", "bitcoin"]
+          },
+          "probe": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "How the dappmanager probes the node: ethereum-execution, ethereum-beacon or status-report",
+                "examples": ["ethereum-execution", "ethereum-beacon", "status-report"]
+              },
+              "rpcPort": { "type": "integer", "description": "JSON-RPC port of an ethereum-execution node" },
+              "enginePort": { "type": "integer", "description": "Engine API port of an ethereum-execution node" },
+              "apiPort": { "type": "integer", "description": "Beacon API port of an ethereum-beacon node" },
+              "maxHeadAgeSeconds": {
+                "type": "integer",
+                "description": "status-report only: age of the latest block after which a node reporting synced is shown as behind"
+              }
+            }
+          },
+          "report": {
+            "description": "Where the node's status report comes from: its Docker healthcheck, or an HTTP path on the same service",
+            "oneOf": [
+              { "type": "string", "examples": ["healthcheck"] },
+              {
+                "type": "object",
+                "required": ["http"],
+                "properties": {
+                  "http": {
+                    "type": "object",
+                    "required": ["port", "path"],
+                    "properties": { "port": { "type": "integer" }, "path": { "type": "string" } }
+                  }
+                }
+              }
+            ]
+          },
+          "validatorService": {
+            "type": "string",
+            "description": "consensus only: compose service that runs the validator client"
+          },
+          "requires": {
+            "type": "array",
+            "description": "Nodes this one needs",
+            "items": {
+              "type": "object",
+              "required": ["network", "role"],
+              "properties": { "network": { "type": "string" }, "role": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
     "runOrder": {
       "type": "array",
       "description": "Specifies the order in which the services should be started.",
