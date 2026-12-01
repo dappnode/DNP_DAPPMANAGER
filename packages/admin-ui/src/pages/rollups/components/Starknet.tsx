@@ -157,7 +157,7 @@ export default function Starknet({
 
             {!hasEthereumNode && (
               <Alert variant="warning" className="mt-3">
-                <Alert.Heading>⚠️ Ethereum L1 Node Required</Alert.Heading>
+                <Alert.Heading>Ethereum L1 Node Required</Alert.Heading>
                 <p>
                   Starknet nodes require a connection to an Ethereum L1 node to function properly. You have two options:
                 </p>

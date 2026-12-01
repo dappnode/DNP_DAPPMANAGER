@@ -49,9 +49,9 @@ export default function Smooth() {
             </p>
             <div>
               <ul>
-                <li>🚀 Consistently earn higher rewards</li>
-                <li>🍀 Minimize dependency on luck</li>
-                <li>💰 Maximize the potential of every staked ether</li>
+                <li>Consistently earn higher rewards</li>
+                <li>Minimize dependency on luck</li>
+                <li>Maximize the potential of every staked ether</li>
               </ul>
             </div>
             <p>

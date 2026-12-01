@@ -4,37 +4,52 @@
   gap: 5px;
   margin: 1.5rem 0;
 
+  /* Same plain notice as alerts: a hairline box with a faint tint and a status icon */
   .banner-card {
-    padding: 10px 15px;
-    border-radius: 5px;
-    background-color: #e9ecef;
-    color: #212529;
+    --tone: var(--tone-neutral);
+    --tone-icon: var(--icon-info);
+    padding: 10px 16px;
+    border-radius: var(--radius-md);
+    border: 1px solid color-mix(in srgb, var(--tone) 22%, var(--bs-border-color));
+    background-color: color-mix(in srgb, var(--tone) 7%, transparent);
+    color: var(--bs-body-color);
     display: flex;
     flex-direction: column;
     gap: 5px;
+    transition: background-color 150ms ease;
 
     &:hover {
-      opacity: 0.8;
+      background-color: color-mix(in srgb, var(--tone) 12%, transparent);
       cursor: pointer;
     }
 
     &.medium-priority {
-      background-color: #d1ecf1;
-      color: #0c5460;
+      --tone: var(--tone-info);
     }
 
     &.high-priority {
-      background-color: #ffeda6;
-      color: #433c1d;
+      --tone: var(--tone-warning);
+      --tone-icon: var(--icon-warning);
     }
 
     &.critical-priority {
-      background-color: #f8d7da;
-      color: #721c24;
+      --tone: var(--tone-danger);
+      --tone-icon: var(--icon-danger);
     }
 
     h5 {
       margin: 0px;
+
+      &::before {
+        content: "";
+        display: inline-block;
+        width: 1.05em;
+        height: 1.05em;
+        margin-right: 0.5em;
+        vertical-align: -0.15em;
+        background-color: var(--tone);
+        mask: var(--tone-icon) center / contain no-repeat;
+      }
     }
 
     .banner-header {
@@ -57,7 +72,7 @@
         background: none;
 
         cursor: pointer;
-        color: #000;
+        color: inherit;
         font-size: 1.2rem;
         font-weight: 700;
 

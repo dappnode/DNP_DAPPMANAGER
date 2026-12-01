@@ -176,8 +176,9 @@ function RedirectDiagnoseCard() {
   return (
     <RequirementCard>
       <div>
-        Having issues accessing the domain above? Navigate{" "}
-        <a href={`http://my.dappnode.private${window.location.pathname}`}> here</a> to execute extra diagnostics.
+        Having issues accessing the domain above?{" "}
+        <a href={`http://my.dappnode.private${window.location.pathname}`}>Open this page on my.dappnode.private</a> to
+        run extra diagnostics.
       </div>
     </RequirementCard>
   );
