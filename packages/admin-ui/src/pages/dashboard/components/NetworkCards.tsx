@@ -2,7 +2,7 @@ import React from "react";
 import { useNavigate } from "react-router";
 import { Link } from "react-router-dom";
 import { basePath as stakersBasePath, relativePath as stakersPath } from "pages/stakers";
-import { Network, NetworkStatus, NodeStatus } from "@dappnode/types";
+import { Network, NetworkStatus, NodeStatus, PackageNodeStatus } from "@dappnode/types";
 import newTabProps from "utils/newTabProps";
 import { gweiToToken } from "utils/gweiToToken";
 import { capitalize } from "utils/strings";
@@ -15,6 +15,7 @@ import { BoltIcon } from "./icons/BoltIcon";
 import { RewardsIcon } from "./icons/RewardsIcon";
 import { MdCheckCircleOutline, MdInfoOutline, MdWarningAmber } from "react-icons/md";
 import { ClientSyncStatus, getReadiness } from "./ClientSyncStatus";
+import { isClientError } from "hooks/useNetworkStats";
 
 const NetworkCard = ({
   title,
@@ -64,9 +65,9 @@ export const StatusCard = ({
           </div>
 
           <ClientSyncStatus
+            id={`execution-${network}`}
             label="EXECUTION"
-            layer="execution"
-            network={network}
+            positionLabel="BLOCK"
             dnpName={clientsDnps?.ecDnp ?? null}
             result={ecResult}
           />
@@ -74,9 +75,9 @@ export const StatusCard = ({
           <hr />
 
           <ClientSyncStatus
+            id={`consensus-${network}`}
             label="CONSENSUS"
-            layer="consensus"
-            network={network}
+            positionLabel="SLOT"
             dnpName={clientsDnps?.ccDnp ?? null}
             result={ccResult}
           />
@@ -230,6 +231,36 @@ export const RewardsCard = ({
     </NetworkCard>
   );
 };
+
+/** Name of a node's height on its row: the unit its package reports, in the singular */
+function getPositionLabel({ unit, result }: PackageNodeStatus): string | null {
+  if (!result || isClientError(result) || result.currentBlock <= 0) return null;
+  return (unit.endsWith("s") ? unit.slice(0, -1) : unit).toUpperCase();
+}
+
+/**
+ * The nodes of one network that packages declare with a status report: any chain, with nothing specific
+ * to it here. Each row links to its package.
+ */
+export const PackageNodesCard = ({ network, nodes }: { network: string; nodes: PackageNodeStatus[] }) => (
+  <NetworkCard title={network.toUpperCase()} icon={<HealthIcon />}>
+    <div className="status-card-container">
+      {nodes.map((node, i) => (
+        <React.Fragment key={`${node.dnpName}-${node.serviceName}`}>
+          {i > 0 && <hr />}
+          <ClientSyncStatus
+            id={`node-${node.dnpName}-${node.serviceName}`.replace(/[^a-zA-Z0-9-]/g, "-")}
+            label={node.role.toUpperCase()}
+            positionLabel={getPositionLabel(node)}
+            dnpName={node.dnpName}
+            fallbackName={node.dnpName.split(".")[0]}
+            result={node.result}
+          />
+        </React.Fragment>
+      ))}
+    </div>
+  </NetworkCard>
+);
 
 export const NoNodesCard = () => {
   return (

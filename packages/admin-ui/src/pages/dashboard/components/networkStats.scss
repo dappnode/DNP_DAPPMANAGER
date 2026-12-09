@@ -28,6 +28,18 @@
       max-width: 33%;
       margin-top: 0px;
     }
+    // Any number of cards, three to a row like the cards of a staking network
+    &.other-nodes {
+      flex-wrap: wrap;
+      .card {
+        flex: 0 0 calc((100% - 20px) / 3);
+        max-width: calc((100% - 20px) / 3);
+      }
+      // No button at the bottom to push against: the rows start under the title
+      .network-stats-card {
+        justify-content: flex-start;
+      }
+    }
     .network-stats-card {
       display: flex;
       flex-direction: column;
@@ -226,7 +238,9 @@
 
     @media (max-width: 65rem) {
       flex-direction: column;
-      .card {
+      .card,
+      &.other-nodes .card {
+        flex: 1;
         max-width: 100%;
       }
     }
