@@ -25,12 +25,17 @@ const handoffs: Partial<
   }
 };
 
-/** Translate the entire selection or reject it; relay public keys are never passed to Brain. */
-export function mevBoostRelayIds(network: Network, relays: string): string[] {
+/**
+ * Translate the supported relays and report the rest by hostname. Relays without an ePBS preset
+ * (e.g. bloXroute on Hoodi) must not discard the user's other choices. Relay public keys are never
+ * passed to Brain or logged.
+ */
+export function mevBoostRelayIds(network: Network, relays: string): { ids: string[]; skipped: string[] } {
   const presets = handoffs[network]?.presets;
-  if (!presets) return [];
+  if (!presets) return { ids: [], skipped: [] };
 
   const ids = new Set<string>();
+  const skipped = new Set<string>();
   for (const relay of relays
     .split(",")
     .map((value) => value.trim())
@@ -39,15 +44,16 @@ export function mevBoostRelayIds(network: Network, relays: string): string[] {
     try {
       url = new URL(relay);
     } catch {
-      throw Error("invalid relay URL");
+      skipped.add("invalid relay URL");
+      continue;
     }
-    // Match the known endpoint, allowing legacy userinfo and an equivalent root slash.
+    // Match the known endpoint exactly, allowing legacy userinfo and an equivalent root slash.
     const id = Object.hasOwn(presets, url.hostname) ? presets[url.hostname] : undefined;
     if (url.protocol !== "https:" || url.port || url.pathname !== "/" || url.search || url.hash || !id)
-      throw Error(`unsupported relay endpoint (${url.hostname})`);
-    ids.add(id);
+      skipped.add(url.hostname);
+    else ids.add(id);
   }
-  return [...ids];
+  return { ids: [...ids], skipped: [...skipped] };
 }
 
 const dependencies = {
@@ -99,13 +105,12 @@ export function migrateMevBoostRelays(network: Network, deps = dependencies): Pr
 
       const relays = deps.getEnvironment(config.mevBoost)?.["mev-boost"]?.RELAYS;
       if (!relays) return;
-      let ids: string[];
-      try {
-        ids = mevBoostRelayIds(network, relays);
-      } catch (e) {
-        deps.warn(`Skipping MEV-Boost builder import for ${network}: ${e.message}`);
-        return;
-      }
+      const { ids, skipped } = mevBoostRelayIds(network, relays);
+      if (skipped.length > 0)
+        deps.warn(
+          `MEV-Boost builder import for ${network}: no ePBS preset for ${skipped.join(", ")}; ` +
+            (ids.length > 0 ? `importing ${ids.join(", ")}` : "nothing to import")
+        );
       if (ids.length === 0) return;
 
       await deps.setEnvironment({

@@ -62,7 +62,7 @@ export async function executeMigrations(): Promise<void> {
     {
       fn: () => startMevBoostRelayMigration(Network.Hoodi),
       migration: "stage existing Hoodi MEV-Boost relay choices for Brain",
-      coreVersion: "0.2.71"
+      coreVersion: "0.2.131"
     }
   ];
 

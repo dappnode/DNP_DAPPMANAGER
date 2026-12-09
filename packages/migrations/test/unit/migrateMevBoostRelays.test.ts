@@ -21,11 +21,11 @@ describe("MEV-Boost relay preset translation", () => {
           " "
         ].join(",")
       )
-    ).to.deep.equal(["titan", "aestus", "flashbots", "nflaig", "ultrasound", "pk910"]);
+    ).to.deep.equal({ ids: ["titan", "aestus", "flashbots", "nflaig", "ultrasound", "pk910"], skipped: [] });
   });
 
   it("ignores an empty selection", () => {
-    expect(mevBoostRelayIds(Network.Hoodi, " , , ")).to.deep.equal([]);
+    expect(mevBoostRelayIds(Network.Hoodi, " , , ")).to.deep.equal({ ids: [], skipped: [] });
   });
 
   for (const relay of [
@@ -39,15 +39,19 @@ describe("MEV-Boost relay preset translation", () => {
     "http://hoodi.aestus.live",
     "https://boost-relay.flashbots.net"
   ]) {
-    it(`rejects the entire mixed selection containing ${relay}`, () => {
-      expect(() => mevBoostRelayIds(Network.Hoodi, `https://hoodi.aestus.live,${relay}`)).to.throw();
-      expect(() => mevBoostRelayIds(Network.Hoodi, relay)).to.throw();
+    it(`skips ${relay} and keeps the supported relays selected with it`, () => {
+      const mixed = mevBoostRelayIds(Network.Hoodi, `https://hoodi.aestus.live,${relay},https://hoodi.titanrelay.xyz`);
+      expect(mixed.ids).to.deep.equal(["aestus", "titan"]);
+      expect(mixed.skipped).to.have.length(1);
+      const alone = mevBoostRelayIds(Network.Hoodi, relay);
+      expect(alone.ids).to.deep.equal([]);
+      expect(alone.skipped).to.have.length(1);
     });
   }
 
   it("does not use Hoodi presets on any other network", () => {
     for (const network of Object.values(Network).filter((value) => value !== Network.Hoodi))
-      expect(mevBoostRelayIds(network, legacyUrl("hoodi.aestus.live"))).to.deep.equal([]);
+      expect(mevBoostRelayIds(network, legacyUrl("hoodi.aestus.live"))).to.deep.equal({ ids: [], skipped: [] });
   });
 });
 
@@ -194,14 +198,31 @@ describe("MEV-Boost builder handoff", () => {
     expect(writes).to.have.length(0);
   });
 
-  it("logs a concise explanation and stages nothing for unknown or mixed selections", async () => {
-    for (const relays of ["https://hoodi.blxrbdn.com", `${legacyUrl("hoodi.aestus.live")},https://hoodi.blxrbdn.com`]) {
-      composes[MevBoostHoodi.Mevboost].services()["mev-boost"].mergeEnvs({ RELAYS: relays });
-      await run(deps);
-    }
+  it("stages nothing and explains when no selected relay has a preset", async () => {
+    composes[MevBoostHoodi.Mevboost]
+      .services()
+      ["mev-boost"].mergeEnvs({ RELAYS: legacyUrl("bloxroute.hoodi.blxrbdn.com") });
+    await run(deps);
     expect(writes).to.have.length(0);
-    expect(warnings).to.have.length(2);
-    expect(warnings[0]).to.contain("hoodi").and.contain("unsupported relay endpoint");
+    expect(warnings).to.have.length(1);
+    expect(warnings[0]).to.contain("hoodi").and.contain("bloxroute.hoodi.blxrbdn.com").and.contain("nothing to import");
+    expect(warnings.join()).not.to.contain("0x");
+  });
+
+  it("imports the supported relays of a mixed selection and names the skipped one without its public key", async () => {
+    composes[MevBoostHoodi.Mevboost].services()["mev-boost"].mergeEnvs({
+      RELAYS: [
+        legacyUrl("boost-relay-hoodi.flashbots.net"),
+        legacyUrl("bloxroute.hoodi.blxrbdn.com"),
+        legacyUrl("hoodi.titanrelay.xyz"),
+        legacyUrl("hoodi.aestus.live")
+      ].join(",")
+    });
+    await run(deps);
+    expect(writes).to.have.length(1);
+    expect(JSON.stringify(writes[0])).to.contain("flashbots,titan,aestus").and.not.contain("blox");
+    expect(warnings).to.have.length(1);
+    expect(warnings[0]).to.contain("bloxroute.hoodi.blxrbdn.com").and.contain("importing flashbots, titan, aestus");
     expect(warnings.join()).not.to.contain("0x");
   });
 
