@@ -6,6 +6,7 @@ import Row from "react-bootstrap/Row";
 import { api, useApi } from "api";
 import ErrorView from "components/ErrorView";
 import MevBoost from "./columns/MevBoost";
+import { MevBoostForkNotice, isMevBoostDeprecated } from "./columns/MevBoostForkNotice";
 import RemoteSigner from "./columns/RemoteSigner";
 import ConsensusClient from "./columns/ConsensusClient";
 import ExecutionClient from "./columns/ExecutionClient";
@@ -238,7 +239,8 @@ export default function StakerNetwork({ network, description }: { network: Netwo
               {[Network.Mainnet, Network.Hoodi].includes(network) &&
                 currentStakerConfigReq.data.mevBoost && (
                   <Col>
-                    <SubTitle>Mev Boost</SubTitle>
+                    <SubTitle>{isMevBoostDeprecated(network) ? "Mev Boost (deprecated)" : "Mev Boost"}</SubTitle>
+                    <MevBoostForkNotice network={network} />
                     <MevBoost
                       network={network}
                       mevBoost={currentStakerConfigReq.data.mevBoost}
