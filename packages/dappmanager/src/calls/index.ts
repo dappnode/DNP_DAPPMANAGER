@@ -48,6 +48,7 @@ export {
   notificationsSendSubTest
 } from "./notifications.js";
 export { nodeStatusGetByNetwork } from "./nodeStatusGet.js";
+export { packageNodesStatusGet } from "./packageNodesStatusGet.js";
 export * from "./httpsPortal.js";
 export { ipfsTest } from "./ipfsTest.js";
 export { ipfsClientTargetSet } from "./ipfsClientTargetSet.js";
