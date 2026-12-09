@@ -44,14 +44,23 @@
           color: var(--bs-body-color);
           margin-top: -5px;
         }
+        // Status columns sit at the right edge of a row: label and pill aligned right, the pill sized to its text
+        &.status-col,
+        .status-stack {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          text-align: right;
+        }
         .badge-status {
           text-transform: capitalize;
           font-size: 14px;
           display: flex;
           justify-content: center;
-          min-width: 60px;
+          min-width: 76px;
+          white-space: nowrap;
 
-          padding: 2px;
+          padding: 2px 8px;
           border-radius: 5px;
           &.synced {
             background-color: rgb(203, 241, 203);
@@ -65,12 +74,13 @@
             background-color: rgb(255, 204, 204);
             color: rgb(180, 0, 0);
           }
+          &.stalled {
+            background-color: rgb(255, 214, 190);
+            color: rgb(160, 50, 0);
+          }
           &.waiting {
-            padding-right: 4px;
-            padding-left: 4px;
             background-color: rgb(230, 230, 230);
             color: rgb(100, 100, 100);
-            cursor: help;
           }
         }
       }
@@ -139,6 +149,44 @@
           height: 10px;
           .progress-bar {
             background-color: orange;
+          }
+          &.indeterminate .progress-bar {
+            opacity: 0.5;
+          }
+        }
+
+        .node-readiness {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          margin-bottom: 0.5rem;
+          font-size: 13px;
+          &.ready {
+            color: #006b00;
+          }
+          &.not-ready {
+            color: var(--light-text-color);
+          }
+        }
+
+        .client-sync-phase,
+        .client-sync-background {
+          margin-top: 4px;
+          font-size: 12px;
+          color: var(--light-text-color);
+        }
+
+        .client-sync-issues {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          margin-top: 4px;
+          font-size: 12px;
+          .client-sync-issue {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            color: darkorange;
           }
         }
 
@@ -216,9 +264,17 @@
             background-color: rgb(180, 0, 0);
             color: rgb(255, 204, 204);
           }
+          &.stalled {
+            background-color: rgb(160, 50, 0);
+            color: rgb(255, 214, 190);
+          }
           &.waiting {
             background-color: #696969;
           }
+        }
+
+        .node-readiness.ready {
+          color: rgb(150, 220, 150);
         }
 
         .network-card-icon {
@@ -249,5 +305,38 @@
         }
       }
     }
+  }
+}
+
+.sync-details {
+  .tooltip-inner {
+    max-width: 320px;
+    text-align: left;
+  }
+
+  .sync-details-table {
+    border-collapse: collapse;
+
+    th,
+    td {
+      padding: 1px 0;
+      vertical-align: top;
+    }
+
+    th {
+      white-space: nowrap;
+      font-weight: normal;
+      opacity: 0.75;
+      padding-right: 12px;
+    }
+
+    td {
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .sync-error-message {
+    margin-top: 4px;
+    font-weight: 600;
   }
 }

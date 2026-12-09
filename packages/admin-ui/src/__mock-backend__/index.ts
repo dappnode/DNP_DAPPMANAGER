@@ -108,57 +108,118 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
     ]
   }),
   fullBackupStatus: async () => mockFullBackupStatus(),
-  chainDataGet: async () => [
-    {
-      dnpName: "geth.dnp.dappnode.eth",
-      syncing: true,
-      error: false,
-      message: ["Blocks synced: 543000 / 654000", "States pulled: 25314123 / 154762142"].join("\n\n"),
-      help: "http://geth.io"
-    },
-    {
-      dnpName: "rinkeby.dnp.dappnode.eth",
-      syncing: true,
-      error: false,
-      message: "Blocks synced: 543000 / 654000",
-      progress: 0.83027522935
-    }
-  ],
   nodeStatusGetByNetwork: async () => ({
     mainnet: {
       ec: {
-        name: "Nethermind",
-        dnp: "nethermind.dnp.dappnode.eth",
+        name: "Geth",
+        state: "synced",
         isSynced: true,
         currentBlock: 23648945,
         progress: 100,
-        peers: 50
+        peers: 50,
+        background: "Indexing transactions",
+        details: [
+          { label: "Latest block", value: "23,648,945, 8 s old" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Sync position", value: "23,648,945 of 23,648,945" },
+          { label: "Package status report", value: "Yes" }
+        ]
       },
       cc: {
         name: "Nimbus",
-        dnp: "nimbus.dnp.dappnode.eth",
+        state: "synced",
         isSynced: true,
         currentBlock: 12875373,
         progress: 100,
-        peers: 40
+        peers: 40,
+        details: [
+          { label: "Head slot", value: "12,875,373" },
+          { label: "Current slot", value: "12,875,374" },
+          { label: "Slots behind", value: "1" },
+          { label: "Reports syncing", value: "No" },
+          { label: "Optimistic", value: "No" },
+          { label: "Execution client online", value: "Yes" }
+        ]
+      }
+    },
+    gnosis: {
+      ec: {
+        name: "Nethermind",
+        state: "syncing",
+        isSynced: false,
+        currentBlock: 0,
+        progress: 43,
+        peers: 25,
+        phase: "Downloading state",
+        phaseProgress: 43,
+        etaSeconds: 9000,
+        details: [
+          { label: "Latest block", value: "Genesis" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Sync position", value: "0 of 42,515,307" },
+          { label: "Package status report", value: "Yes" }
+        ]
+      },
+      cc: {
+        name: "Teku",
+        state: "waiting",
+        isSynced: false,
+        currentBlock: 18375221,
+        progress: 0,
+        peers: 60,
+        phase: "Waiting for the execution client to sync",
+        phaseProgress: null
       }
     },
     hoodi: {
       ec: {
         name: "besu",
-        dnp: "besu-hoodi.dnp.dappnode.eth",
-        isSynced: true,
+        state: "syncing",
+        isSynced: false,
         currentBlock: 1480848,
-        progress: 100,
-        peers: 30
+        progress: 0,
+        peers: 30,
+        phase: "Healing state",
+        phaseProgress: null,
+        behind: { unit: "blocks", seconds: 273600, count: 22800, approximate: true },
+        details: [
+          { label: "Latest block", value: "1,480,848, 3 d 4 h old" },
+          { label: "Reports syncing", value: "No" },
+          { label: "Package status report", value: "Yes" }
+        ]
       },
       cc: {
         name: "Prysm",
-        dnp: "prysm-hoodi.dnp.dappnode.eth",
+        state: "syncing",
         isSynced: false,
         currentBlock: 1592925,
-        progress: 100,
-        peers: 20
+        progress: 62,
+        peers: 20,
+        phase: "Syncing the beacon chain",
+        phaseProgress: 62,
+        behind: { count: 3200, unit: "slots", seconds: 38400 },
+        etaSeconds: 1500,
+        details: [
+          { label: "Head slot", value: "1,592,925" },
+          { label: "Current slot", value: "1,596,125" },
+          { label: "Slots behind", value: "3,200" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Optimistic", value: "No" }
+        ]
+      }
+    },
+    sepolia: {
+      ec: { error: "Connection refused", reason: "starting", phase: "Downloading snapshot", phaseProgress: 37 },
+      cc: {
+        name: "Lighthouse",
+        state: "stalled",
+        isSynced: false,
+        currentBlock: 9100000,
+        progress: 0,
+        peers: 0,
+        phase: "No peers",
+        phaseProgress: null,
+        issues: ["No peers"]
       }
     }
   }),
