@@ -6,6 +6,7 @@ import Row from "react-bootstrap/Row";
 import { api, useApi } from "api";
 import ErrorView from "components/ErrorView";
 import MevBoost from "./columns/MevBoost";
+import { MevBoostForkNotice, useIsGlamsterdamActive } from "./columns/MevBoostForkNotice";
 import RemoteSigner from "./columns/RemoteSigner";
 import ConsensusClient from "./columns/ConsensusClient";
 import ExecutionClient from "./columns/ExecutionClient";
@@ -51,6 +52,7 @@ export default function StakerNetwork({ network, description }: { network: Netwo
     setNewWeb3signer,
     changes
   } = useStakerConfig(network, currentStakerConfigReq);
+  const isGlamsterdamActive = useIsGlamsterdamActive(network);
 
   const isExecutionChanged =
     newExecClient?.dnpName !==
@@ -238,7 +240,8 @@ export default function StakerNetwork({ network, description }: { network: Netwo
               {[Network.Mainnet, Network.Hoodi].includes(network) &&
                 currentStakerConfigReq.data.mevBoost && (
                   <Col>
-                    <SubTitle>Mev Boost</SubTitle>
+                    <SubTitle>{isGlamsterdamActive ? "Mev Boost (deprecated)" : "Mev Boost"}</SubTitle>
+                    <MevBoostForkNotice network={network} isActive={isGlamsterdamActive} />
                     <MevBoost
                       network={network}
                       mevBoost={currentStakerConfigReq.data.mevBoost}

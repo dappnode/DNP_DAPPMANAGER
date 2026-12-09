@@ -93,6 +93,16 @@ export const mainSmooth = "https://smooth.dappnode.io/";
 export const docsSmooth = "https://docs.dappnode.io/docs/smooth/";
 export const brainSmooth = "http://brain.web3signer.dappnode/";
 
+// Glamsterdam (Gloas / ePBS): from the fork on, builders are configured per validator in the
+// Staking Brain and the MEV-Boost setting no longer affects block production.
+// Hoodi: epoch 143616, eth-clients/hoodi metadata (amsterdamTime).
+export const glamsterdamForkTimeMs: Partial<Record<string, number>> = {
+  hoodi: 1797361944 * 1000
+};
+export const brainBuilderSettingsUrl: Partial<Record<string, string>> = {
+  hoodi: "http://brain.web3signer-hoodi.dappnode/"
+};
+
 const docsBaseUrl = "https://docs.dappnode.io";
 
 export const docsUrl = {
