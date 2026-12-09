@@ -20,7 +20,11 @@ export const apiUrls = {
   downloadWireguardConfig: urlJoin(apiUrl, "wireguard-config"),
   fileDownload: urlJoin(apiUrl, "file-download"),
   containerLogs: urlJoin(apiUrl, "container-logs"),
-  userActionLogs: urlJoin(apiUrl, "user-action-logs")
+  userActionLogs: urlJoin(apiUrl, "user-action-logs"),
+  fullBackup: urlJoin(apiUrl, "full-backup"),
+  fullBackupInspect: urlJoin(apiUrl, "full-backup/inspect"),
+  fullBackupPending: urlJoin(apiUrl, "full-backup/pending"),
+  fullBackupRestore: urlJoin(apiUrl, "full-backup/restore")
 };
 export const socketIoUrl = apiUrl;
 
@@ -118,7 +122,7 @@ export const docsUrl = {
 };
 
 export const forumUrl = {
-  telegramHowTo: "https://forum.dappnode.io/t/set-up-your-dappnode-telegram-bot/816/4",
+  telegramHowTo: "https://forum.dappnode.io/t/set-up-your-dappnode-telegram-bot/816",
   ipfsRemoteHowTo: "https://forum.dappnode.io/t/how-to-use-dappnode-ipfs-remote/1295",
   expandFileSystemHowTo: "https://forum.dappnode.io/t/how-to-expand-your-dappnode-filesystem-space/1296"
 };

@@ -39,7 +39,7 @@
       "type": "string",
       "description": "DAppNode Package semantic version (semver).",
       "examples": ["0.2.0"],
-      "pattern": "^((([0-9]+).([0-9]+).([0-9]+)))$",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
       "errorMessage": "should be a semantic version in the format x.y.z"
     },
     "upstreamRepo": {
@@ -77,6 +77,16 @@
             "type": "string",
             "description": "Environment variable name for specifying the version.",
             "examples": ["GETH_VERSION", "NETHERMIND_VERSION"]
+          },
+          "provider": {
+            "type": "string",
+            "description": "Optional. Where upstream bump tooling looks for new versions: 'docker' (default; GitHub releases, written in the form the Docker image tags use), 'github' (GitHub release tags as-is) or 'docker_tags' (the highest stable tag of the image). Ignored at install.",
+            "examples": ["docker", "github", "docker_tags"]
+          },
+          "tagPattern": {
+            "type": "string",
+            "description": "Optional. Regular expression selecting the upstream release tags to follow; capture group 1 (or the whole match) is the version written to the package. Use it for repositories that publish several tag families or prefix their versions. Ignored at install.",
+            "examples": ["^v(.+)$", "^op-node/v(.+)$"]
           }
         }
       }
@@ -226,14 +236,14 @@
           "type": "string",
           "description": "Minimum DAppNode version that includes all the features necessary to run this DAppNode Package.",
           "examples": ["0.2.0"],
-          "pattern": "^((([0-9]+).([0-9]+).([0-9]+)))$",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
           "errorMessage": "should be a semantic version in the format x.y.z"
         },
         "minimumDockerVersion": {
           "type": "string",
           "description": "Minimum Docker version that includes all the features necessary to run this DAppNode Package.",
           "examples": ["23.0.3"],
-          "pattern": "^((([0-9]+).([0-9]+).([0-9]+)))$",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
           "errorMessage": "should be a semantic version in the format x.y.z"
         },
         "notInstalledPackages": {
@@ -248,29 +258,46 @@
       }
     },
     "globalEnvs": {
-      "type": "array",
-      "description": "Request the DAPPMANAGER to inject the selected global ENVs to this package's containers",
-      "items": {
-        "type": "object",
-        "properties": {
-          "envs": {
-            "type": "array",
-            "description": "The list of envs to inject to the defined services",
-            "items": {
-              "type": "string",
-              "examples": ["_DAPPNODE_GLOBAL_NO_NAT_LOOPBACK", "_DAPPNODE_GLOBAL_PUBLIC_IP"]
-            },
-            "services": {
-              "type": "array",
-              "description": "The services to inject the global ENVs to",
-              "items": {
-                "type": "string",
-                "examples": ["webserver", "backend", "service1"]
+      "description": "Request global ENVs by their short names (for example PUBLIC_IP). DAPPMANAGER adds _DAPPNODE_GLOBAL_ during installation. The legacy all form injects the global env file.",
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["envs", "services"],
+            "properties": {
+              "envs": {
+                "type": "array",
+                "description": "Short names from the shared GLOBAL_ENVS catalogue, without the _DAPPNODE_GLOBAL_ prefix.",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "examples": ["NO_NAT_LOOPBACK", "PUBLIC_IP", "ENVS_ACTIVE"]
+                }
+              },
+              "services": {
+                "type": "array",
+                "description": "Compose services that receive the selected global ENVs.",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "examples": ["webserver", "backend", "service1"]
+                }
               }
             }
           }
+        },
+        {
+          "type": "object",
+          "required": ["all"],
+          "properties": {
+            "all": {
+              "type": "boolean",
+              "description": "Legacy form: true injects the global env file into all services; false leaves them unchanged."
+            }
+          }
         }
-      }
+      ]
     },
     "architectures": {
       "type": "array",
@@ -480,6 +507,27 @@
           }
         }
       }
+    },
+    "upnpDisable": {
+      "oneOf": [
+        {
+          "type": "boolean",
+          "description": "Disable UPnP port mapping for all ports in this package",
+          "examples": [true, false]
+        },
+        {
+          "type": "array",
+          "description": "List of host ports to disable UPnP port mapping for (both TCP and UDP)",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Port number to disable UPnP mapping for",
+            "examples": [8545, 30303, 9000]
+          }
+        }
+      ],
+      "description": "Disable UPnP port mapping for this package. Set true to disable all ports, or an array of host port numbers to disable specific ports for both TCP and UDP. False or an empty array keeps UPnP enabled."
     },
     "author": {
       "type": "string",

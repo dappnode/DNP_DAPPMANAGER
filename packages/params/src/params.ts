@@ -51,6 +51,9 @@ export const params = {
 
   // Temp transfer dir must not be in a volume
   TEMP_TRANSFER_DIR: path.join("./", ".temp-transfer"),
+  // Full backups are staged and written here, apart from the temp transfer
+  // dir, which other calls delete as a whole. Must not be in a volume either
+  FULL_BACKUP_DIR: path.join("./", ".full-backup"),
   // Must NOT be an absolute path to work from inside the DAPPMANAGER and out
   /** Relative path to global ENVs from a core DNP docker-compose */
   GLOBAL_ENVS_PATH_FOR_CORE: path.relative(DNCORE_DIR, GLOBAL_ENVS_PATH),
@@ -172,7 +175,6 @@ export const params = {
 
   // Mirror content provider
   CONTENT_MIRROR_BASE_URL: "https://packages.dappnode.net",
-  CONTENT_MIRROR_TIMEOUT_MS: 30 * MINUTE,
   CONTENT_MIRROR_MAX_BYTES: 20 * 1024 * 1024 * 1024, // 20 GB
   // Web3 parameters
   ETH_MAINNET_RPC_URL_REMOTE: process.env.ETH_MAINNET_RPC_URL_REMOTE || "https://web3.dappnode.net",
@@ -229,7 +231,9 @@ export const params = {
   vpnDataVolume: "dncore_vpndnpdappnodeeth_data",
   wireguardContainerName: "DAppNodeCore-wireguard.wireguard.dnp.dappnode.eth",
   restartContainerName: "DAppNodeTool-restart.dnp.dappnode.eth",
-  restartDnpVolumes: [`${DAPPNODE_CORE_DIR}:${DNCORE_DIR}`, "/var/run/docker.sock:/var/run/docker.sock"], // Important: restart container needs access to the docker socket and the DNCORE_DIR to restart itself
+  // Important: restart container needs access to the docker socket and the DNCORE_DIR to restart itself.
+  // Docker rejects a relative mount path, and DNCORE_DIR is relative when TEST is set, so resolve it
+  restartDnpVolumes: [`${DAPPNODE_CORE_DIR}:${path.resolve(DNCORE_DIR)}`, "/var/run/docker.sock:/var/run/docker.sock"],
   corePackagesThatMustBeRunning: ["bind.dnp.dappnode.eth", "dappmanager.dnp.dappnode.eth"],
   corePackagesNotAutoupdatable: [
     "core.dnp.dappnode.eth",

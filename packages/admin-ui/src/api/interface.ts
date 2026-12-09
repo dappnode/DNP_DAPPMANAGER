@@ -1,5 +1,11 @@
 import { Emitter } from "mitt";
-import { RpcPayload, RpcResponse } from "@dappnode/types";
+import {
+  FullBackupCreateResult,
+  FullBackupInspectResult,
+  FullBackupRestoreMode,
+  RpcPayload,
+  RpcResponse
+} from "@dappnode/types";
 
 export type LoginStatus =
   | { status: "logged-in"; username: string }
@@ -29,6 +35,27 @@ export interface IApiRoutes {
   containerLogsUrl(data: { containerName: string }): string;
   /** Upload file to Dappnode and get a fileId */
   uploadFile(file: File, onProgress: (data: { loaded: number; total: number }) => void): Promise<{ fileId: string }>;
+  /** Create an encrypted full backup. Requires the admin password; download it with downloadUrl */
+  createFullBackup(data: {
+    adminPassword: string;
+    password: string;
+    keepValidatorsStopped: boolean;
+    skipValidatorData: boolean;
+  }): Promise<FullBackupCreateResult>;
+  /** URL to download a backup kept on the node (fullBackupPendingGet). Works any number of times */
+  fullBackupPendingUrl(data: { fileName: string }): string;
+  /** Decrypt the manifest of an uploaded backup and get the restore plan. Changes nothing */
+  inspectFullBackup(data: { fileId: string; password: string }): Promise<FullBackupInspectResult>;
+  /** Start restoring an uploaded backup. Requires the admin password; follow with fullBackupRestoreStatus */
+  restoreFullBackup(data: {
+    adminPassword: string;
+    fileId: string;
+    password: string;
+    mode: FullBackupRestoreMode;
+    /** Restore packages only: packages whose backed-up data is written */
+    restoreDataFor?: string[];
+    confirmValidatorsOff: boolean;
+  }): Promise<{ ok: true }>;
 }
 
 export interface IApiRpc {

@@ -56,6 +56,7 @@ import { TrustedReleaseKey } from "./pkg.js";
 import { OptimismConfigSet, OptimismConfigGet } from "./rollups.js";
 import { Network, StakerConfigGet, StakerConfigSet } from "./stakers.js";
 import { BeaconBackupActivationParams, BeaconBackupNetworkStatus } from "./beaconBackup.js";
+import { FullBackupInfo, FullBackupPendingBackup, FullBackupRestoreStatus, FullBackupStatus } from "./fullBackup.js";
 import {
   DashboardSupportedNetwork,
   NodeStatusByNetwork,
@@ -88,6 +89,44 @@ export interface Routes {
    * @returns fileId = "64020f6e8d2d02aa2324dab9cd68a8ccb186e192232814f79f35d4c2fbf2d1cc"
    */
   backupRestore: (kwargs: { dnpName: string; backup: PackageBackup[]; fileId: string }) => Promise<void>;
+
+  /**
+   * Returns what a full backup of this DAppNode would contain: every installed
+   * package and whether its non-reproducible data is covered by manifest
+   * `backup` paths. The backup itself is created with POST /full-backup,
+   * which requires the admin password.
+   */
+  fullBackupInfo: () => Promise<FullBackupInfo>;
+
+  /**
+   * Status of the current or last full backup restore. The restore itself is
+   * started with POST /full-backup/restore, which requires the admin password
+   */
+  fullBackupRestoreStatus: () => Promise<FullBackupRestoreStatus>;
+
+  /**
+   * Backups kept on this node because they removed validator keys from it.
+   * Each one is downloaded with GET /full-backup/pending/:fileName
+   */
+  fullBackupPendingGet: () => Promise<FullBackupPendingBackup[]>;
+
+  /**
+   * Deletes the copy of a backup kept on this node. Only once the admin has
+   * saved the file: it may be the only copy of the validator keys in it
+   */
+  fullBackupPendingDiscard: (kwargs: { fileName: string }) => Promise<void>;
+
+  /**
+   * Deletes a backup uploaded to restore it. Uploads are kept so a mistyped
+   * password can be retried, and are otherwise deleted after 30 minutes
+   */
+  fullBackupUploadDiscard: (kwargs: { fileId: string }) => Promise<void>;
+
+  /**
+   * Whether a full backup is being created and how the last one ended, for
+   * when the response of POST /full-backup was lost
+   */
+  fullBackupStatus: () => Promise<FullBackupStatus>;
 
   /**
    * Returns chain data for all installed packages declared as chains
@@ -534,6 +573,12 @@ export interface Routes {
       BYPASS_RESOLVER?: boolean;
       BYPASS_CORE_RESTRICTION?: boolean;
       BYPASS_SIGNED_RESTRICTION?: boolean;
+      /**
+       * Create the requested package's containers without starting them.
+       * Dependencies still start. Used by full backup restore to write the
+       * package's data before its first start
+       */
+      INSTALL_STOPPED?: boolean;
     };
   }) => Promise<void>;
 
@@ -948,6 +993,12 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   autoUpdateSettingsEdit: {},
   backupGet: {},
   backupRestore: {},
+  fullBackupInfo: {},
+  fullBackupRestoreStatus: {},
+  fullBackupPendingGet: {},
+  fullBackupPendingDiscard: { log: true },
+  fullBackupUploadDiscard: { log: true },
+  fullBackupStatus: {},
   chainDataGet: {},
   changeIpfsTimeout: {},
   cleanCache: {},
