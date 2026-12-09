@@ -265,7 +265,8 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         details: [
           { label: "Latest block", value: "171,200,450, 14 h 2 min old" },
           { label: "Sync target", value: "171,248,660" },
-          { label: "Node reports", value: "Syncing" }
+          { label: "Node reports", value: "Syncing" },
+          { label: "Validator account", value: "a_validator_with_a_long_account_name.poolv1.near" }
         ]
       }
     },

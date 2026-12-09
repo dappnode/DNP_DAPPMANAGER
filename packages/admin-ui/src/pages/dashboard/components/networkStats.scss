@@ -346,6 +346,8 @@
 
     td {
       font-variant-numeric: tabular-nums;
+      // A long value with no spaces, like an account name, wraps instead of running out of the tooltip
+      overflow-wrap: anywhere;
     }
   }
 
