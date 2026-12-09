@@ -95,12 +95,10 @@ export const brainSmooth = "http://brain.web3signer.dappnode/";
 
 // Glamsterdam (Gloas / ePBS): from the fork on, builders are configured per validator in the
 // Staking Brain and the MEV-Boost setting no longer affects block production.
-// Hoodi: epoch 143616, eth-clients/hoodi metadata (amsterdamTime).
-export const glamsterdamForkTimeMs: Partial<Record<string, number>> = {
-  hoodi: 1797361944 * 1000
-};
-export const brainBuilderSettingsUrl: Partial<Record<string, string>> = {
-  hoodi: "http://brain.web3signer-hoodi.dappnode/"
+// Networks listed here show the MEV-Boost column as deprecated.
+// Hoodi: epoch 143616, amsterdamTime 1797361944 (eth-clients/hoodi metadata).
+export const glamsterdamMevBoostDeprecation: Partial<Record<string, { forkTime: string; brainUrl: string }>> = {
+  hoodi: { forkTime: "Dec 15, 2026, 19:12 UTC", brainUrl: "http://brain.web3signer-hoodi.dappnode/" }
 };
 
 const docsBaseUrl = "https://docs.dappnode.io";
