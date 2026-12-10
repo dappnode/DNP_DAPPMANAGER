@@ -95,6 +95,38 @@ async function createBackupFile(): Promise<string> {
 }
 
 const EXECUTION_KEY = "execution-client-mainnet";
+const geth = "geth.dnp.dappnode.eth";
+const nethermind = "nethermind.public.dappnode.eth";
+const hoodiGeth = "hoodi-geth.dnp.dappnode.eth";
+
+/**
+ * Backup of a node that stakes on mainnet with geth and still has
+ * nethermind installed, plus a hoodi client with no staker config
+ */
+async function createStakerBackupFile(): Promise<string> {
+  db.clearMainDb();
+  db.writeMainDbKeysRaw({ [EXECUTION_KEY]: geth });
+  const clients = [geth, nethermind, hoodiGeth];
+  for (const dnpName of clients) writePackageFiles(dnpName, "1.0.0", { FOO: "x" });
+  const deps: FullBackupDeps = {
+    listPackages: async () => clients.map((dnpName) => installedPkg(dnpName, "1.0.0", dnpName !== nethermind)),
+    getArchive: async (containerName) => Readable.from([Buffer.from(`DATA-OF-${containerName}`)]),
+    getHttpsMappings: async () => [],
+    stopForBackup: async () => async () => undefined,
+    brainClient: () => {
+      throw Error("No Staking Brain in this test");
+    },
+    waitForBrain: async () => undefined
+  };
+  const { filePath } = await writeFullBackup({
+    password,
+    outDir: path.join(outDir, "staker"),
+    encryptOptions: fast,
+    deps
+  });
+  for (const dnpName of clients) fs.rmSync(path.join(params.REPO_DIR, dnpName), { recursive: true, force: true });
+  return filePath;
+}
 
 /** What the node looked like when a package was installed */
 interface InstallSnapshot {
@@ -374,6 +406,58 @@ describe("fullBackup / restore", () => {
     expect(status.steps.find((s) => s.id === "staker-selections")?.status).to.equal("done");
     expect(db.readMainDbRaw()[EXECUTION_KEY]).to.equal(undefined);
     expect(calls).to.not.include("apply-staker-selections");
+  });
+
+  describe("execution and consensus clients that the staker config does not select", () => {
+    let stakerBackupFile: string;
+
+    before(async () => {
+      stakerBackupFile = await createStakerBackupFile();
+    });
+
+    it("restores them with their data but does not start them", async () => {
+      const { deps, calls } = fakeNode([]);
+      await startRestore({ filePath: stakerBackupFile, password, mode: "clone", confirmValidatorsOff: true, deps });
+      await waitForRestoreJob();
+
+      const status = getRestoreStatus();
+      expect(status.status, JSON.stringify(status.steps)).to.equal("done");
+      expect(calls).to.include(`install ${nethermind}@1.0.0 stopped`);
+      expect(calls).to.include(`put DAppNodePackage-${nethermind} /data DATA-OF-DAppNodePackage-${nethermind}`);
+      expect(calls).to.not.include(`start ${nethermind}`);
+      // The selected client, and a client of a network with no staker config, start
+      expect(calls).to.include(`start ${geth}`);
+      expect(calls).to.include(`start ${hoodiGeth}`);
+      // Not a validator waiting for the user, and nothing holds it stopped
+      expect(status.stoppedValidators).to.deep.equal([]);
+      expect(db.fullBackupRestoreHeldStopped.get()).to.deep.equal([]);
+      expect(db.readMainDbRaw()[EXECUTION_KEY]).to.equal(geth);
+    });
+
+    it("follows this node's own selection when merging", async () => {
+      db.writeMainDbKeysRaw({ [EXECUTION_KEY]: nethermind });
+      const { deps, calls } = fakeNode([installedPkg(nethermind, "1.0.0")]);
+      await startRestore({ filePath: stakerBackupFile, password, mode: "merge", confirmValidatorsOff: true, deps });
+      await waitForRestoreJob();
+
+      expect(getRestoreStatus().status).to.equal("done");
+      // This node stakes with nethermind: the backup's geth is the unselected one
+      expect(calls).to.include(`install ${geth}@1.0.0 stopped`);
+      expect(calls).to.not.include(`start ${geth}`);
+      expect(calls).to.include(`apply ${nethermind}`);
+      expect(db.readMainDbRaw()[EXECUTION_KEY]).to.equal(nethermind);
+    });
+
+    it("leaves one that already runs on this node running", async () => {
+      const { deps, calls } = fakeNode([installedPkg(nethermind, "1.0.0")]);
+      await startRestore({ filePath: stakerBackupFile, password, mode: "clone", confirmValidatorsOff: true, deps });
+      await waitForRestoreJob();
+
+      expect(getRestoreStatus().status).to.equal("done");
+      // Stopped only while its data is replaced
+      expect(calls).to.include(`apply ${nethermind} stopped`);
+      expect(calls).to.include(`start ${nethermind}`);
+    });
   });
 
   it("removes packages that are not in the backup when cloning", async () => {
