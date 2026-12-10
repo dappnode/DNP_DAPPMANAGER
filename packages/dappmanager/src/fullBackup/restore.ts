@@ -19,6 +19,7 @@ import {
 } from "@dappnode/types";
 import { mainDbIncludedKeys, cacheDbIncludedKeys, nexusDbIncludedKeys, pickKeys } from "./dbKeys.js";
 import { planRestore } from "./plan.js";
+import { isUnselectedStakerClient } from "./stakerClients.js";
 import { extractBackup, extractedFilePath, readExtractedJson } from "./read.js";
 import { validateBackupPassword } from "./create.js";
 import {
@@ -599,6 +600,21 @@ class RestoreContext {
     return conflicts;
   }
 
+  /**
+   * Staker selections this node has once the restore ends, see
+   * restoreStakerSelections: the backup's ones, except that merge keeps the
+   * ones this node already has
+   */
+  private stakerSelectionsAfterRestore(): Record<string, unknown> {
+    const current = db.readMainDbRaw();
+    const selections: Record<string, unknown> = {};
+    for (const key of stakerKeys) {
+      const keepCurrent = !(key in this.backupMainDb) || (this.job.mode === "merge" && !isEmptySelection(current[key]));
+      selections[key] = keepCurrent ? current[key] : this.backupMainDb[key];
+    }
+    return selections;
+  }
+
   private async restorePackage(dnpName: string): Promise<void> {
     const plan = this.job.packagePlans.find((p) => p.dnpName === dnpName);
     if (!plan) throw Error(`No restore plan for ${dnpName}`);
@@ -636,9 +652,18 @@ class RestoreContext {
     // fresh state (new keys, an empty slashing DB, a new tailnet device)
     // first. A validator installed without data stays stopped too; one
     // already running on this node whose data is kept is left as it is
-    const keepStopped = plan.restoreData || (plan.validator && plan.action === "install");
-    // Staker code must not start it either, see db.fullBackupRestoreHeldStopped
-    holdStopped(dnpName, keepStopped);
+    const awaitsDataOrUser = plan.restoreData || (plan.validator && plan.action === "install");
+    // An execution or consensus client that the staker config does not
+    // select was stopped on the backed-up node, and running it next to the
+    // selected one syncs a second chain copy: never start it. One the user
+    // runs on this node anyway is left running
+    const unselectedClient =
+      isUnselectedStakerClient(dnpName, this.stakerSelectionsAfterRestore()) &&
+      !installed?.containers.some((container) => container.running);
+    const keepStopped = awaitsDataOrUser || unselectedClient;
+    // Staker code must not start it either, see db.fullBackupRestoreHeldStopped.
+    // It never starts an unselected client, so that one needs no hold
+    holdStopped(dnpName, awaitsDataOrUser);
     if (plan.action === "install" || plan.action === "update") {
       await this.deps.installPackage({
         dnpName,
@@ -651,7 +676,7 @@ class RestoreContext {
       await this.deps.applySettings({ dnpName, isCore: entry.isCore, userSettings, start: !keepStopped });
     }
 
-    if (plan.restoreData) await this.restorePackageData(entry, plan.validator);
+    if (plan.restoreData) await this.restorePackageData(entry, plan.validator, !unselectedClient);
     else if (plan.validator && plan.action === "install") await this.stopPackage(dnpName);
   }
 
@@ -771,12 +796,12 @@ class RestoreContext {
 
   /**
    * Write the manifest `backup` data into the stopped package, then start it
-   * (validators stay stopped). Each item is the tar the docker archive API
+   * if `start` (validators stay stopped). Each item is the tar the docker archive API
    * produced for its path, so extracting it into the parent folder puts it
    * back at the same path. Existing files are overwritten; files that are
    * not in the backup are left in place.
    */
-  private async restorePackageData(entry: FullBackupPackageEntry, validator: boolean): Promise<void> {
+  private async restorePackageData(entry: FullBackupPackageEntry, validator: boolean, start: boolean): Promise<void> {
     const pkg = (await this.deps.listPackages()).find((p) => p.dnpName === entry.dnpName);
     if (!pkg) throw Error(`${entry.dnpName} is not installed`);
     // Normally nothing runs here; a `pid: service:` compose may have started
@@ -804,7 +829,7 @@ class RestoreContext {
       return;
     }
     holdStopped(entry.dnpName, false);
-    await this.deps.startPackage(entry.dnpName);
+    if (start) await this.deps.startPackage(entry.dnpName);
   }
 
   private async restoreHttpsMappings(): Promise<void> {
