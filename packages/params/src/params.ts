@@ -21,8 +21,11 @@ const GLOBAL_ENVS_FILE_NAME = "dnp.dappnode.global.env";
 const HOST_HOME = "/usr/src/dappnode";
 
 if (process.env.TEST) {
-  DNCORE_DIR = "./DNCORE";
-  REPO_DIR = "./dnp_repo";
+  // Relative to the working directory, but kept absolute: docker bind mounts and the package
+  // image downloads reject relative paths. In the DAPPMANAGER container the working directory
+  // is /usr/src/app, so these resolve to the same folders as without TEST
+  DNCORE_DIR = path.resolve("DNCORE");
+  REPO_DIR = path.resolve("dnp_repo");
 }
 
 /** Absolute global ENVs .env file from DAPPMANAGER containers */

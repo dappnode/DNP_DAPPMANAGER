@@ -5,6 +5,7 @@ import { params } from "@dappnode/params";
 import fs from "fs";
 import path from "path";
 import { GlobalEnvsPrefixed, ComposeServiceNetwork } from "@dappnode/types";
+import { yamlParse } from "@dappnode/utils";
 
 describe("compose service editor", () => {
   const exampleCompose = `
@@ -190,14 +191,16 @@ services:
       dappnode.dnp.dnpName: goerli-geth.dnp.dappnode.eth
       dappnode.dnp.version: 0.4.12
     env_file:
-      - DNCORE/dnp.dappnode.global.env
+      - ${params.GLOBAL_ENVS_PATH_FOR_DNP}
 volumes:
   goerli: {}
 networks:
   dncore_network:
     external: true`;
 
-      expect(composeAfter.trim()).to.equal(composeExpected.trim());
+      // Compare parsed: the env file path is absolute, so its length (and with it how the
+      // YAML dump wraps the line) depends on where the tests run
+      expect(yamlParse(composeAfter)).to.deep.equal(yamlParse(composeExpected));
     });
 
     it("Should add selected global envs", () => {
