@@ -1,13 +1,22 @@
 import fs from "fs";
 import path from "path";
+import zlib from "zlib";
 import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import { expect } from "chai";
 import tar from "tar-stream";
 import * as db from "@dappnode/db";
 import { params } from "@dappnode/params";
-import { FullBackupRestorePackagePlan, InstalledPackageData, PackageContainer, UserSettings } from "@dappnode/types";
+import {
+  FullBackupManifest,
+  FullBackupRestoreMode,
+  FullBackupRestorePackagePlan,
+  InstalledPackageData,
+  PackageContainer,
+  UserSettings
+} from "@dappnode/types";
 import { FullBackupDeps, writeFullBackup } from "../../../src/fullBackup/create.js";
-import { EncryptOptions } from "../../../src/fullBackup/format.js";
+import { createDecryptStream, createEncryptStream, EncryptOptions } from "../../../src/fullBackup/format.js";
 import { extractBackup } from "../../../src/fullBackup/read.js";
 import {
   ensureContainerDir,
@@ -67,7 +76,7 @@ function writePackageFiles(dnpName: string, version: string, env: Record<string,
 }
 
 /** Create a real encrypted backup of a node with `app` and `web3signer` */
-async function createBackupFile(): Promise<string> {
+async function createBackupFile(appRunning = true): Promise<string> {
   db.dappnodeWebName.set("old node");
   db.telegramToken.set("telegram-secret");
   db.dyndnsIdentity.set({ address: "0xold", privateKey: "0xoldkey", publicKey: "0xoldpub" });
@@ -81,7 +90,7 @@ async function createBackupFile(): Promise<string> {
   fs.writeFileSync(params.ADMIN_PASSWORDS_JSON_FILE, JSON.stringify({ oldadmin: "$2a$10$old" }));
 
   const deps: FullBackupDeps = {
-    listPackages: async () => [installedPkg(app, "1.0.0"), installedPkg(signer, "2.0.0")],
+    listPackages: async () => [installedPkg(app, "1.0.0", appRunning), installedPkg(signer, "2.0.0")],
     getArchive: async (containerName) => Readable.from([Buffer.from(`DATA-OF-${containerName}`)]),
     getHttpsMappings: async () => [{ fromSubdomain: "app", dnpName: app, serviceName: app, port: 80, external: false }],
     stopForBackup: async () => async () => undefined,
@@ -103,13 +112,13 @@ const hoodiGeth = "hoodi-geth.dnp.dappnode.eth";
  * Backup of a node that stakes on mainnet with geth and still has
  * nethermind installed, plus a hoodi client with no staker config
  */
-async function createStakerBackupFile(): Promise<string> {
+async function createStakerBackupFile(stopped = [nethermind]): Promise<string> {
   db.clearMainDb();
   db.writeMainDbKeysRaw({ [EXECUTION_KEY]: geth });
   const clients = [geth, nethermind, hoodiGeth];
   for (const dnpName of clients) writePackageFiles(dnpName, "1.0.0", { FOO: "x" });
   const deps: FullBackupDeps = {
-    listPackages: async () => clients.map((dnpName) => installedPkg(dnpName, "1.0.0", dnpName !== nethermind)),
+    listPackages: async () => clients.map((dnpName) => installedPkg(dnpName, "1.0.0", !stopped.includes(dnpName))),
     getArchive: async (containerName) => Readable.from([Buffer.from(`DATA-OF-${containerName}`)]),
     getHttpsMappings: async () => [],
     stopForBackup: async () => async () => undefined,
@@ -126,6 +135,83 @@ async function createStakerBackupFile(): Promise<string> {
   });
   for (const dnpName of clients) fs.rmSync(path.join(params.REPO_DIR, dnpName), { recursive: true, force: true });
   return filePath;
+}
+
+const multi = "multi.dnp.dappnode.eth";
+const multiStateless = "multi-stateless.dnp.dappnode.eth";
+
+/**
+ * Backup of two packages with services `api` and `worker` of which only
+ * `api` runs: one with backup data, one without
+ */
+async function createMultiServiceBackupFile(): Promise<string> {
+  const packages = [multi, multiStateless];
+  for (const dnpName of packages) {
+    const dir = path.join(params.REPO_DIR, dnpName);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "docker-compose.yml"),
+      `version: "3.5"\nservices:\n  api:\n    image: api:1.0.0\n  worker:\n    image: worker:1.0.0\n`
+    );
+    const backup = dnpName === multi ? [{ name: "data", path: "/data/keys" }] : [];
+    fs.writeFileSync(
+      path.join(dir, "dappnode_package.json"),
+      JSON.stringify({ name: dnpName, version: "1.0.0", backup })
+    );
+  }
+  const pkg = (dnpName: string): InstalledPackageData =>
+    ({
+      dnpName,
+      version: "1.0.0",
+      isCore: false,
+      containers: ["api", "worker"].map((serviceName) => ({
+        ...container(dnpName, serviceName === "api"),
+        containerName: `DAppNodePackage-${serviceName}.${dnpName}`,
+        serviceName
+      }))
+    }) as unknown as InstalledPackageData;
+  const deps: FullBackupDeps = {
+    listPackages: async () => packages.map(pkg),
+    getArchive: async (containerName) => Readable.from([Buffer.from(`DATA-OF-${containerName}`)]),
+    getHttpsMappings: async () => [],
+    stopForBackup: async () => async () => undefined,
+    brainClient: () => {
+      throw Error("No Staking Brain in this test");
+    },
+    waitForBrain: async () => undefined
+  };
+  const { filePath } = await writeFullBackup({
+    password,
+    outDir: path.join(outDir, "multi"),
+    encryptOptions: fast,
+    deps
+  });
+  for (const dnpName of packages) fs.rmSync(path.join(params.REPO_DIR, dnpName), { recursive: true, force: true });
+  return filePath;
+}
+
+/** The same backup as one made before the running services were recorded */
+async function withoutRunningServices(filePath: string): Promise<string> {
+  const entries: { name: string; data: Buffer }[] = [];
+  const extract = tar.extract();
+  extract.on("entry", (header, stream, next) => {
+    const chunks: Buffer[] = [];
+    stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+    stream.on("end", () => {
+      entries.push({ name: header.name, data: Buffer.concat(chunks) });
+      next();
+    });
+  });
+  await pipeline(fs.createReadStream(filePath), createDecryptStream(password), zlib.createGunzip(), extract);
+  const manifest = JSON.parse(entries[0].data.toString()) as FullBackupManifest;
+  for (const pkg of manifest.packages) delete pkg.runningServices;
+  entries[0].data = Buffer.from(JSON.stringify(manifest));
+  const pack = tar.pack();
+  for (const { name, data } of entries) pack.entry({ name, mode: 0o600 }, data);
+  pack.finalize();
+  const oldPath = filePath.replace(/\.dnbackup$/, "-old.dnbackup");
+  await pipeline(pack, zlib.createGzip(), await createEncryptStream(password, fast), fs.createWriteStream(oldPath));
+  return oldPath;
 }
 
 /** What the node looked like when a package was installed */
@@ -163,7 +249,8 @@ function fakeNode(initial: InstalledPackageData[]): {
       if (pkg) packages.set(dnpName, installedPkg(dnpName, pkg.version, start));
     },
     startPackage: async (dnpName) => {
-      calls.push(`start ${dnpName}${db.fullBackupRestoreHeldStopped.get().includes(dnpName) ? " while held" : ""}`);
+      const held = db.fullBackupRestoreHeldStopped.get().includes(dnpName) ? " while held" : "";
+      calls.push(`start ${dnpName}${held}`);
     },
     removePackage: async (dnpName) => {
       calls.push(`remove ${dnpName}`);
@@ -225,6 +312,22 @@ async function listTarEntries(data: Buffer): Promise<string[]> {
     extract.end(data);
   });
   return entries;
+}
+
+/** Restore onto a node with no settings of its own, returns the effects */
+async function restoreCalls(
+  filePath: string,
+  mode: FullBackupRestoreMode,
+  installed: InstalledPackageData[] = []
+): Promise<string[]> {
+  db.clearMainDb();
+  fs.rmSync(getRestoreDir(), { recursive: true, force: true });
+  const { deps, calls } = fakeNode(installed);
+  await startRestore({ filePath, password, mode, confirmValidatorsOff: true, deps });
+  await waitForRestoreJob();
+  const status = getRestoreStatus();
+  expect(status.status, JSON.stringify(status.steps)).to.equal("done");
+  return calls;
 }
 
 async function expectRejects(promise: Promise<unknown>, message: RegExp): Promise<void> {
@@ -448,15 +551,125 @@ describe("fullBackup / restore", () => {
       expect(db.readMainDbRaw()[EXECUTION_KEY]).to.equal(nethermind);
     });
 
-    it("leaves one that already runs on this node running", async () => {
-      const { deps, calls } = fakeNode([installedPkg(nethermind, "1.0.0")]);
-      await startRestore({ filePath: stakerBackupFile, password, mode: "clone", confirmValidatorsOff: true, deps });
-      await waitForRestoreJob();
-
-      expect(getRestoreStatus().status).to.equal("done");
+    it("leaves one that already runs on this node running, unless a clone recorded it stopped", async () => {
+      const running = installedPkg(nethermind, "1.0.0");
+      // Without the recorded state only the staker config tells it was stopped
+      const old = await restoreCalls(await withoutRunningServices(stakerBackupFile), "clone", [running]);
       // Stopped only while its data is replaced
-      expect(calls).to.include(`apply ${nethermind} stopped`);
-      expect(calls).to.include(`start ${nethermind}`);
+      expect(old).to.include(`apply ${nethermind} stopped`);
+      expect(old).to.include(`start ${nethermind}`);
+
+      // A clone follows the backed-up node, where it was stopped
+      const cloned = await restoreCalls(stakerBackupFile, "clone", [running]);
+      expect(cloned).to.include(`put DAppNodePackage-${nethermind} /data DATA-OF-DAppNodePackage-${nethermind}`);
+      expect(cloned.some((c) => c.startsWith(`start ${nethermind}`))).to.equal(false);
+    });
+
+    it("starts one the user ran by hand on the old node only when cloning with the recorded state", async () => {
+      const handRun = await createStakerBackupFile([]);
+      const startsNethermind = (calls: string[]): boolean => calls.some((c) => c.startsWith(`start ${nethermind}`));
+
+      expect(startsNethermind(await restoreCalls(handRun, "clone"))).to.equal(true);
+      // Merge and a backup without the recorded state infer it from the staker config
+      expect(startsNethermind(await restoreCalls(handRun, "merge"))).to.equal(false);
+      const old = await restoreCalls(await withoutRunningServices(handRun), "clone");
+      expect(old).to.include(`install ${nethermind}@1.0.0 stopped`);
+      expect(startsNethermind(old)).to.equal(false);
+      expect(old).to.include(`start ${geth}`);
+    });
+  });
+
+  describe("services that were running when the backup was made", () => {
+    let stoppedAppBackup: string;
+    let multiServiceBackup: string;
+
+    before(async () => {
+      stoppedAppBackup = await createBackupFile(false);
+      multiServiceBackup = await createMultiServiceBackupFile();
+    });
+
+    it("restores a package that was stopped with its data, and leaves it stopped", async () => {
+      const calls = await restoreCalls(stoppedAppBackup, "clone");
+      expect(calls).to.include(`install ${app}@1.0.0 stopped`);
+      expect(calls).to.include(`put DAppNodePackage-${app} /data DATA-OF-DAppNodePackage-${app}`);
+      expect(calls.some((c) => c.startsWith(`start ${app}`))).to.equal(false);
+      // It is the selected execution client: held, so the staker daemon that
+      // applies the restored selection does not start it
+      expect(calls).to.include("apply-staker-selections");
+      expect(db.readMainDbRaw()[EXECUTION_KEY]).to.equal(app);
+      expect(db.fullBackupRestoreHeldStopped.get()).to.have.members([app, signer]);
+      expect(getRestoreStatus().stoppedValidators).to.deep.equal([signer]);
+    });
+
+    it("starts a package as a whole when only some of its services were running", async () => {
+      const calls = await restoreCalls(multiServiceBackup, "clone");
+      // `worker` may be a service that runs once and exits
+      const put = calls.indexOf(`put DAppNodePackage-${multi} /data DATA-OF-DAppNodePackage-api.${multi}`);
+      expect(calls.indexOf(`install ${multi}@1.0.0 stopped`)).to.be.within(0, put - 1);
+      expect(calls.indexOf(`start ${multi}`)).to.be.greaterThan(put);
+      expect(calls).to.include(`install ${multiStateless}@1.0.0`);
+      expect(db.fullBackupRestoreHeldStopped.get()).to.deep.equal([]);
+    });
+
+    it("starts every package of a backup made before they were recorded", async () => {
+      const calls = await restoreCalls(await withoutRunningServices(stoppedAppBackup), "clone");
+      const put = calls.indexOf(`put DAppNodePackage-${app} /data DATA-OF-DAppNodePackage-${app}`);
+      expect(calls.indexOf(`start ${app}`)).to.be.greaterThan(put);
+      expect(calls).to.not.include(`start ${signer}`);
+      expect(db.fullBackupRestoreHeldStopped.get()).to.deep.equal([signer]);
+
+      const multiCalls = await restoreCalls(await withoutRunningServices(multiServiceBackup), "clone");
+      expect(multiCalls).to.include(`start ${multi}`);
+      expect(multiCalls).to.include(`install ${multiStateless}@1.0.0`);
+    });
+
+    it("never stops a package that runs on this node when merging", async () => {
+      const merged = await restoreCalls(stoppedAppBackup, "merge", [installedPkg(app, "1.0.0")]);
+      expect(merged).to.include(`apply ${app}`);
+      expect(merged.some((c) => c.startsWith("stop "))).to.equal(false);
+      expect(db.fullBackupRestoreHeldStopped.get()).to.not.include(app);
+
+      // A clone follows the backup
+      const cloned = await restoreCalls(stoppedAppBackup, "clone", [installedPkg(app, "1.0.0")]);
+      expect(cloned).to.include(`apply ${app} stopped`);
+      expect(cloned).to.include(`put DAppNodePackage-${app} /data DATA-OF-DAppNodePackage-${app}`);
+      expect(cloned.some((c) => c.startsWith(`start ${app}`))).to.equal(false);
+    });
+
+    it("decides from the state the restore started from when a step runs again", async () => {
+      await restoreCalls(stoppedAppBackup, "merge", [installedPkg(app, "1.0.0")]);
+      expect(getRestoreStatus()).to.not.have.property("runningHere");
+      const job = JSON.parse(fs.readFileSync(path.join(getRestoreDir(), "job.json"), "utf8"));
+      expect(job.runningHere[app]).to.deep.equal([app]);
+
+      // The merge was interrupted after its step had recreated the running package stopped
+      await extractBackup(stoppedAppBackup, password, path.join(getRestoreDir(), "extracted"));
+      const plan: FullBackupRestorePackagePlan = {
+        dnpName: app,
+        action: "apply-settings",
+        backupVersion: "1.0.0",
+        installedVersion: "1.0.0",
+        isCore: false,
+        restoreData: false,
+        validator: false
+      };
+      fs.writeFileSync(
+        path.join(getRestoreDir(), "job.json"),
+        JSON.stringify({
+          ...job,
+          status: "running",
+          packagePlans: [plan],
+          steps: [
+            ...["extract", "snapshot", "pause-auto-updates"].map((id) => ({ id, title: id, status: "done" })),
+            { id: `package:${app}`, title: "x", status: "running" }
+          ]
+        })
+      );
+      const { deps, calls } = fakeNode([installedPkg(app, "1.0.0", false)]);
+      resumeRestoreIfInterrupted(deps);
+      await waitForRestoreJob();
+      expect(getRestoreStatus().status).to.equal("done");
+      expect(calls).to.include(`apply ${app}`);
     });
   });
 

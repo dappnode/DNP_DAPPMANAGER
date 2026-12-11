@@ -37,6 +37,11 @@ function isActive(container: Pick<PackageContainer, "running" | "state">): boole
   return container.running || container.state === "restarting";
 }
 
+/** Services of a package that run now or come back by themselves */
+export function activeServices(pkg: Pick<InstalledPackageData, "containers">): string[] {
+  return pkg.containers.filter(isActive).map((container) => container.serviceName);
+}
+
 /**
  * Gracefully stop a package so its backup data can be copied consistently:
  * databases are closed and validators can no longer sign. Uses
