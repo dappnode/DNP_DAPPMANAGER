@@ -10,7 +10,8 @@ export const isVpnDbMigrated = dbMain.staticKey<boolean>(IS_VPN_DB_MIGRATED, fal
 
 /**
  * dnpNames of packages a full backup restore holds stopped: installed but
- * still waiting for their data, or validators left for the user to start.
+ * still waiting for their data, validators left for the user to start, or
+ * selected staker clients that were stopped on the backed-up node.
  * Nothing but the restore or the user may start them
  */
 export const fullBackupRestoreHeldStopped = dbMain.staticKey<string[]>(FULL_BACKUP_RESTORE_HELD_STOPPED, []);
