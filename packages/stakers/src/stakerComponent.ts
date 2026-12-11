@@ -114,7 +114,8 @@ protected async getAll({
    * A full backup restore installs packages stopped until their data is
    * written, and leaves validators stopped for the user to start: starting
    * one here would initialise fresh state or run keys that may still be live
-   * on the old node. Once any of its containers runs, the restore or the
+   * on the old node. It also leaves a client stopped that was stopped on the
+   * backed-up node. Once any of its containers runs, the restore or the
    * user has started it and it is handled as usual
    */
   protected async isHeldStoppedByRestore(dnpName: string): Promise<boolean> {

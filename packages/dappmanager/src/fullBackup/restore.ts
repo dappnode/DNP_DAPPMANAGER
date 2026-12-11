@@ -19,7 +19,8 @@ import {
 } from "@dappnode/types";
 import { mainDbIncludedKeys, cacheDbIncludedKeys, nexusDbIncludedKeys, pickKeys } from "./dbKeys.js";
 import { planRestore } from "./plan.js";
-import { isUnselectedStakerClient } from "./stakerClients.js";
+import { isSelectedStakerClient, isUnselectedStakerClient } from "./stakerClients.js";
+import { activeServices } from "./packageStop.js";
 import { extractBackup, extractedFilePath, readExtractedJson } from "./read.js";
 import { validateBackupPassword } from "./create.js";
 import {
@@ -103,6 +104,12 @@ interface RestoreJob extends FullBackupRestoreStatus {
   packagePlans: FullBackupRestorePackagePlan[];
   /** Auto-update settings before the restore paused them */
   previousAutoUpdateSettings: unknown;
+  /**
+   * Services of each package that ran on this node when the restore started.
+   * A step that runs again after a restart has stopped them itself.
+   * Absent in jobs started before it was recorded
+   */
+  runningHere?: Record<string, string[]>;
 }
 
 export function getRestoreDir(): string {
@@ -133,7 +140,7 @@ function saveJob(job: RestoreJob): void {
 export function getRestoreStatus(): FullBackupRestoreStatus {
   const job = readJob();
   if (!job) return { status: "idle", steps: [], warnings: [], stoppedValidators: [] };
-  const { previousAutoUpdateSettings: _omit, packagePlans: _plans, ...status } = job;
+  const { previousAutoUpdateSettings: _omit, packagePlans: _plans, runningHere: _running, ...status } = job;
   return status;
 }
 
@@ -377,7 +384,8 @@ async function prepareJob({
   fs.mkdirSync(getRestoreDir(), { recursive: true, mode: 0o700 });
   const manifest = await extractBackup(filePath, password, extractDir());
 
-  const installed = (await deps.listPackages()).map((p) => ({
+  const packages = await deps.listPackages();
+  const installed = packages.map((p) => ({
     dnpName: p.dnpName,
     version: p.version,
     isCore: p.isCore
@@ -400,6 +408,7 @@ async function prepareJob({
     stoppedValidators: [],
     packagePlans: packageSteps,
     previousAutoUpdateSettings: db.readMainDbRaw()[AUTO_UPDATE_SETTINGS_KEY] ?? {},
+    runningHere: Object.fromEntries(packages.map((p) => [p.dnpName, activeServices(p)])),
     steps: [
       { id: "extract", title: "Decrypt and verify backup", status: "done" },
       step("snapshot", "Back up this node first"),
@@ -653,31 +662,71 @@ class RestoreContext {
     // first. A validator installed without data stays stopped too; one
     // already running on this node whose data is kept is left as it is
     const awaitsDataOrUser = plan.restoreData || (plan.validator && plan.action === "install");
-    // An execution or consensus client that the staker config does not
-    // select was stopped on the backed-up node, and running it next to the
-    // selected one syncs a second chain copy: never start it. One the user
-    // runs on this node anyway is left running
-    const unselectedClient =
-      isUnselectedStakerClient(dnpName, this.stakerSelectionsAfterRestore()) &&
-      !installed?.containers.some((container) => container.running);
-    const keepStopped = awaitsDataOrUser || unselectedClient;
+    const start = this.startsAfterRestore(entry, plan.validator, installed);
+    const startNow = !awaitsDataOrUser && start;
     // Staker code must not start it either, see db.fullBackupRestoreHeldStopped.
-    // It never starts an unselected client, so that one needs no hold
-    holdStopped(dnpName, awaitsDataOrUser);
+    // It never starts an unselected client, but it starts a selected one
+    // whenever it runs: one the backup recorded stopped stays held
+    const heldStopped = !start && isSelectedStakerClient(dnpName, this.stakerSelectionsAfterRestore());
+    holdStopped(dnpName, awaitsDataOrUser || heldStopped);
     if (plan.action === "install" || plan.action === "update") {
       await this.deps.installPackage({
         dnpName,
         version: entry.version,
         origin: entry.origin,
         userSettings,
-        start: !keepStopped
+        start: startNow
       });
     } else if (installed) {
-      await this.deps.applySettings({ dnpName, isCore: entry.isCore, userSettings, start: !keepStopped });
+      await this.deps.applySettings({ dnpName, isCore: entry.isCore, userSettings, start: startNow });
     }
 
-    if (plan.restoreData) await this.restorePackageData(entry, plan.validator, !unselectedClient);
-    else if (plan.validator && plan.action === "install") await this.stopPackage(dnpName);
+    if (plan.restoreData) await this.restorePackageData(entry, plan.validator);
+    if (plan.validator) {
+      if (!plan.restoreData && plan.action === "install") await this.stopPackage(dnpName);
+      return;
+    }
+    if (startNow) return;
+    holdStopped(dnpName, heldStopped);
+    if (start) await this.deps.startPackage(dnpName);
+  }
+
+  /**
+   * Whether the package is started once it is restored. Decided from the
+   * backup and from this node as the restore found it, so a step that runs
+   * again after a restart decides the same.
+   *
+   * A package starts as a whole or not at all: a service that was not
+   * running in the backup may be one that runs once and exits (a database
+   * migration, an init step), which the others need on a new node
+   */
+  private startsAfterRestore(
+    entry: FullBackupPackageEntry,
+    validator: boolean,
+    installed: InstalledPackageData | undefined
+  ): boolean {
+    const { dnpName } = entry;
+    if (entry.isCore) return true;
+    const runningHere = this.job.runningHere
+      ? (this.job.runningHere[dnpName] ?? [])
+      : installed
+        ? activeServices(installed)
+        : [];
+    // An execution or consensus client that the staker config does not
+    // select was stopped on the backed-up node, and running it next to the
+    // selected one syncs a second chain copy: do not start it. One the user
+    // runs on this node anyway is left running
+    const unselectedClient =
+      runningHere.length === 0 && isUnselectedStakerClient(dnpName, this.stakerSelectionsAfterRestore());
+    // Validators are started as before: never once their data is restored
+    const recorded = validator ? undefined : entry.runningServices;
+    // Clone makes the backed-up node's state this node's, including a
+    // client the user ran there by hand
+    if (recorded && this.job.mode === "clone") return recorded.length > 0;
+    if (unselectedClient) return false;
+    if (!recorded) return true;
+    // Merge never stops what runs on this node
+    return recorded.length > 0 || runningHere.length > 0;
   }
 
   /**
@@ -795,13 +844,13 @@ class RestoreContext {
   }
 
   /**
-   * Write the manifest `backup` data into the stopped package, then start it
-   * if `start` (validators stay stopped). Each item is the tar the docker archive API
+   * Write the manifest `backup` data into the stopped package, for the caller
+   * to start (validators stay stopped). Each item is the tar the docker archive API
    * produced for its path, so extracting it into the parent folder puts it
    * back at the same path. Existing files are overwritten; files that are
    * not in the backup are left in place.
    */
-  private async restorePackageData(entry: FullBackupPackageEntry, validator: boolean, start: boolean): Promise<void> {
+  private async restorePackageData(entry: FullBackupPackageEntry, validator: boolean): Promise<void> {
     const pkg = (await this.deps.listPackages()).find((p) => p.dnpName === entry.dnpName);
     if (!pkg) throw Error(`${entry.dnpName} is not installed`);
     // Normally nothing runs here; a `pid: service:` compose may have started
@@ -824,12 +873,9 @@ class RestoreContext {
       await this.deps.putArchive(container.containerName, dirPath, tarFile);
     }
 
-    if (validator) {
-      if (!this.job.stoppedValidators.includes(entry.dnpName)) this.job.stoppedValidators.push(entry.dnpName);
-      return;
+    if (validator && !this.job.stoppedValidators.includes(entry.dnpName)) {
+      this.job.stoppedValidators.push(entry.dnpName);
     }
-    holdStopped(entry.dnpName, false);
-    if (start) await this.deps.startPackage(entry.dnpName);
   }
 
   private async restoreHttpsMappings(): Promise<void> {

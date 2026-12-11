@@ -60,3 +60,13 @@ export function isUnselectedStakerClient(dnpName: string, selections: Record<str
     return selected.length > 0 && !selected.includes(dnpName);
   });
 }
+
+/**
+ * Whether the staker config selects this package as an execution or consensus
+ * client: the staker daemon starts such a package, see persistSelectedExecutionIfInstalled
+ */
+export function isSelectedStakerClient(dnpName: string, selections: Record<string, unknown>): boolean {
+  return stakerNetworkClients.some(
+    ({ executionKey, consensusKey }) => selections[executionKey] === dnpName || selections[consensusKey] === dnpName
+  );
+}
