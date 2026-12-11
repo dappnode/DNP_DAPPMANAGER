@@ -152,6 +152,13 @@ export interface FullBackupPackageEntry {
   };
   backup: FullBackupItemEntry[];
   /**
+   * Services that were running (or restarting) when the backup began, before
+   * it stopped anything. Restore leaves a package stopped when none was
+   * running; validators still stay stopped. Absent in backups made before
+   * it was recorded: restore then starts every package
+   */
+  runningServices?: string[];
+  /**
    * Web3Signer only, in backups made to move or reinstall the node. When
    * present, restore imports the keys through the Staking Brain with this
    * slashing protection instead of writing the keystore files back

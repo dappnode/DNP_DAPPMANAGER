@@ -172,6 +172,7 @@ describe("fullBackup / createFullBackup", () => {
     const entry = manifest.packages[0];
     expect(entry).to.include({ dnpName, version: "1.2.3", origin: "/ipfs/QmExample", coverage: "covered" });
     expect(entry.namedVolumes).to.deep.equal(["exampledata"]);
+    expect(entry.runningServices).to.deep.equal([]);
     expect(entry.backup[0].file).to.equal(`packages/${dnpName}/backup/keys.tar`);
     expect(entry.backup[1].file).to.equal(undefined);
     expect(entry.backup[1].error).to.include("does not exist");
@@ -265,6 +266,40 @@ describe("fullBackup / createFullBackup", () => {
     });
     expect(kept).to.deep.equal([`stop ${dnpName}`, "copy /data/keys"]);
     expect(result.stoppedValidators).to.deep.equal([dnpName]);
+  });
+
+  it("records the services that ran before the backup stopped the package", async () => {
+    writeManifest([{ name: "slashing-protection", path: "/data/keys" }]);
+    const service = (serviceName: string, running: boolean, state: string): PackageContainer =>
+      ({ ...container, containerName: `${serviceName}.${dnpName}`, serviceName, running, state }) as PackageContainer;
+    const validator = {
+      ...pkg,
+      containers: [
+        service(dnpName, true, "running"),
+        service("off", false, "exited"),
+        service("retry", false, "restarting")
+      ]
+    };
+    const events: string[] = [];
+    const result = await createFullBackup({
+      password,
+      keepValidatorsStopped: true,
+      encryptOptions: fast,
+      deps: recordingDeps(events, {
+        listPackages: async () => [validator],
+        stopForBackup: async (p) => {
+          events.push(`stop ${p.dnpName}`);
+          for (const c of p.containers) Object.assign(c, { running: false, state: "exited" });
+          return null;
+        }
+      })
+    });
+    // Stopped and left stopped, still recorded as it was
+    expect(events).to.deep.equal([`stop ${dnpName}`, "copy /data/keys"]);
+    expect(result.stoppedValidators).to.deep.equal([dnpName]);
+    const entries = await readBackup(db.fileTransferPath.get(result.fileId) as string);
+    const manifest = json(entries, MANIFEST_ARCHIVE_PATH) as unknown as FullBackupManifest;
+    expect(manifest.packages[0].runningServices).to.deep.equal([dnpName, "retry"]);
   });
 
   it("does not report a validator as stopped when it could not be stopped", async () => {

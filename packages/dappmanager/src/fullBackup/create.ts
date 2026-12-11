@@ -35,7 +35,7 @@ import {
   readInstalledManifest,
   VALIDATOR_DATA_LEFT_OUT
 } from "./coverage.js";
-import { canStopForBackup, RestartPackage, stopPackageForBackup } from "./packageStop.js";
+import { activeServices, canStopForBackup, RestartPackage, stopPackageForBackup } from "./packageStop.js";
 import {
   BrainClient,
   createBrainClient,
@@ -290,6 +290,9 @@ async function stagePackage(ctx: StageContext, pkg: InstalledPackageData): Promi
     warnings.push(`${pkg.dnpName}: could not read user settings: ${e.message}`);
   }
 
+  // Read before stagePackageData may stop the package. `pkg` was listed
+  // before the backup stopped anything
+  const runningServices = activeServices(pkg);
   const { backup, slashingProtection } = await stagePackageData(ctx, pkg, manifest);
   return {
     dnpName: pkg.dnpName,
@@ -306,6 +309,7 @@ async function stagePackage(ctx: StageContext, pkg: InstalledPackageData): Promi
       userSettings: staging.writeJson(`${base}/user-settings.json`, userSettings)
     },
     backup,
+    runningServices,
     ...(slashingProtection ? { slashingProtection } : {})
   };
 }
