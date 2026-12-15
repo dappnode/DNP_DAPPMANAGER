@@ -32,7 +32,7 @@
     "@dappnode/types": "workspace:^0.1.0",
     "@dappnode/utils": "workspace:^0.1.0",
     "lodash-es": "^4.18.1",
-    "semver": "^7.8.5"
+    "semver": "^7.8.6"
   },
   "devDependencies": {
     "@types/dockerode": "3.3.47",
