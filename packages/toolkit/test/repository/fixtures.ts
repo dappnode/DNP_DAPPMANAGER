@@ -48,23 +48,36 @@ async function block(bytes: Uint8Array, codec: number, version: 0 | 1): Promise<
 }
 
 /**
- * Builds a UnixFS file DAG with raw leaves of `chunkSize` bytes and the given fanout,
+ * Builds a UnixFS file DAG with leaves of `chunkSize` bytes and the given fanout,
  * so tests can exercise multi-level trees with small content.
+ * Leaves are raw blocks, or DAG-PB UnixFS leaves as Kubo writes for CIDv0 (`dagPbLeaves`).
  */
 export async function unixfsFile(
   content: Uint8Array,
-  { chunkSize = 4, fanout = 2, version = 1 }: { chunkSize?: number; fanout?: number; version?: 0 | 1 } = {}
+  {
+    chunkSize = 4,
+    fanout = 2,
+    version = 1,
+    dagPbLeaves = false
+  }: { chunkSize?: number; fanout?: number; version?: 0 | 1; dagPbLeaves?: boolean } = {}
 ): Promise<FixtureFile> {
   type Node = { block: FixtureBlock; filesize: number; tsize: number; children: Node[] };
   let level: Node[] = [];
   for (let offset = 0; offset < content.length; offset += chunkSize) {
     const bytes = content.slice(offset, offset + chunkSize);
-    const leaf = await block(bytes, raw.code, 1);
-    level.push({ block: leaf, filesize: bytes.length, tsize: bytes.length, children: [] });
+    const leaf = dagPbLeaves
+      ? await block(
+          dagPb.encode(dagPb.prepare({ Data: unixfsFileData(bytes.length, [], bytes), Links: [] })),
+          dagPb.code,
+          version
+        )
+      : await block(bytes, raw.code, 1);
+    level.push({ block: leaf, filesize: bytes.length, tsize: leaf.bytes.length, children: [] });
   }
   const leaves = level.map((node) => node.block);
 
-  while (level.length > 1 || level[0].children.length === 0) {
+  // A file of one chunk is that leaf alone; otherwise build intermediate levels up to a single root
+  while (level.length > 1 || (level[0].children.length === 0 && !(dagPbLeaves && level.length === 1))) {
     const next: Node[] = [];
     for (let i = 0; i < level.length; i += fanout) {
       const children = level.slice(i, i + fanout);

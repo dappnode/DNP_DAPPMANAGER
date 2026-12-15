@@ -20,6 +20,11 @@ export interface FetchOptions {
   signal?: AbortSignal;
   onProgress?: (progress: number) => void;
   maxBytes?: number; // per-call size limit; checked against Content-Length (early abort) and while reading the body
+  /**
+   * Checks the body as it streams and yields only verified bytes. A failure is an integrity error:
+   * the download fails and nothing is returned or left on disk.
+   */
+  verify?: (chunks: AsyncIterable<Uint8Array>) => AsyncIterable<Uint8Array>;
 }
 
 export interface MirrorOptions {
