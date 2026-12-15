@@ -64,8 +64,9 @@ type ListResult =
  * A mirror provider is always configured. Whether it is used is determined at call time by invoking
  * isMirrorEnabled() — typically a direct read from the DB, so there is a single source of truth.
  * When disabled, all downloads fall back to IPFS directly. When enabled, the mirror is tried first and
- * IPFS is used as fallback. The mirror does not provide individual file CIDs, so signature verification
- * is skipped for mirror-listed packages (signedSafe = true, signatureStatus = notSigned).
+ * IPFS is used as fallback. The mirror is not trusted: it does not provide individual file CIDs, so they
+ * come from the IPFS directory block, mirror bytes are checked against them (see verifiedMirrorFile), and
+ * release signatures are checked the same way as for IPFS releases.
  *
  * Provider priority (easy to swap — search for "Provider 1" and "Provider 2"):
  *   1. Mirror HTTP (if isMirrorEnabled())
@@ -214,28 +215,26 @@ export class DappnodeRepository extends ApmRepository {
     const compose = await this.getPkgAsset<Compose>(releaseFilesToDownload.compose, listResult);
     if (!compose) throw Error(`Invalid pkg release ${contentUri}, compose not found`);
 
-    // Signature verification requires individual file CIDs from IPFS DAG-PB listing.
-    // Mirror listings have no individual CIDs, so verification is skipped.
-    // Packages sourced from the mirror are trusted by the mirror operator (signedSafe = true).
-    const signature: ReleaseSignature | undefined =
+    // Signature verification signs the individual file CIDs, which only the IPFS directory block has.
+    // Mirror releases are checked the same way: the mirror only serves bytes, and they are checked
+    // against those CIDs, so trusting the mirror operator would add nothing but a way around the check.
+    // The signature file is looked up by name in the IPFS listing, so a mirror listing cannot hide it.
+    const entries = listResult.source === "ipfs" ? listResult.entries : await listResult.ipfsEntries();
+    const signatureListing: ListResult =
       listResult.source === "ipfs"
-        ? await this.getPkgAsset<ReleaseSignature>(releaseFilesToDownload.signature, listResult)
-        : undefined;
+        ? listResult
+        : { ...listResult, files: entries.map((entry) => ({ name: entry.name, size: entry.size })) };
+    const signature = await this.getPkgAsset<ReleaseSignature>(releaseFilesToDownload.signature, signatureListing);
 
-    const signatureStatus: ReleaseSignatureStatus =
-      listResult.source === "ipfs" && signature
-        ? getReleaseSignatureStatus(
-            manifest.name,
-            {
-              signature,
-              signedData: serializeIpfsDirectory(listResult.entries, signature.cid)
-            },
-            trustedKeys
-          )
-        : { status: ReleaseSignatureStatusCode.notSigned };
+    const signatureStatus: ReleaseSignatureStatus = signature
+      ? getReleaseSignatureStatus(
+          manifest.name,
+          { signature, signedData: serializeIpfsDirectory(entries, signature.cid) },
+          trustedKeys
+        )
+      : { status: ReleaseSignatureStatusCode.notSigned };
 
-    const signedSafe =
-      listResult.source === "mirror" ? true : signatureStatus.status === ReleaseSignatureStatusCode.signedByKnownKey;
+    const signedSafe = signatureStatus.status === ReleaseSignatureStatusCode.signedByKnownKey;
 
     // Avatar: look up by filename regex; source drives which DistributedFile shape to use
     let avatarFile: DistributedFile | undefined;
@@ -540,8 +539,8 @@ export class DappnodeRepository extends ApmRepository {
    * Provider 2: IPFS DAG-PB listing — real individual file CIDs (required for signature verification).
    *
    * Returns a discriminated union so callers never deal with placeholder CIDs.
-   * When source is "mirror", signature verification is skipped and signedSafe = true
-   * (trust delegated to the mirror operator).
+   * When source is "mirror", file CIDs (for signatures and for checking mirror bytes) come from
+   * the IPFS directory listing, fetched lazily.
    */
   private async listWithIpfsFallback(hash: string): Promise<ListResult> {
     const packageCidStr = this.sanitizeIpfsPath(hash);
