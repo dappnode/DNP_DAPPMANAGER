@@ -104,6 +104,17 @@ can_reach_release() {
     fi
 }
 
+# Old installs have Docker packages that apt considers no longer needed, like the
+# compose plugin next to Debian's own docker.io. Dappnode uses them: keep them all
+keep_docker_packages() {
+    local package
+    for package in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker.io docker-compose; do
+        if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "ok installed"; then
+            apt-mark manual "$package" >/dev/null 2>&1 || log "Could not mark ${package} as needed"
+        fi
+    done
+}
+
 is_service_active() {
     type systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$SERVICE_NAME"
 }
@@ -302,6 +313,7 @@ upgrade() {
         fail "The upgrade stopped while installing. Do not power off the host. Run the upgrade again to resume it"
 
     set_step "cleaning"
+    keep_docker_packages
     apt-get "${APT_OPTIONS[@]}" autoremove || log "Could not remove the packages that are no longer needed"
     apt-get clean || true
 
