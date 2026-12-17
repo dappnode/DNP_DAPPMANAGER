@@ -18,6 +18,7 @@ type ScriptName =
   | "reboot_required.sh"
   | "docker_upgrade.sh"
   | "update_upgrade.sh"
+  | "os_upgrade.sh"
   | "ensure_ipv4_forward.sh";
 
 /**

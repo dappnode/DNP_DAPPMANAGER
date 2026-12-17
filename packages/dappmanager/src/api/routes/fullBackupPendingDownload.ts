@@ -1,3 +1,4 @@
+import * as db from "@dappnode/db";
 import { wrapHandlerHtml } from "../utils.js";
 import { getPendingBackupPath } from "../../fullBackup/pending.js";
 
@@ -19,5 +20,7 @@ export const fullBackupPendingDownload = wrapHandlerHtml<Params>((req, res) => {
   } catch (e) {
     return res.status(404).send(e.message);
   }
-  return res.download(filePath);
+  return res.download(filePath, (errHttp) => {
+    if (!errHttp) db.fullBackupLastDownloadedAt.set(Date.now());
+  });
 });

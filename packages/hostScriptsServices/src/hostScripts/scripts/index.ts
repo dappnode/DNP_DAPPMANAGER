@@ -3,6 +3,7 @@ export * from "./mountpoints.js";
 export * from "./avahiDaemon.js";
 export * from "./hostInfo.js";
 export * from "./hostOsEndOfLife.js";
+export * from "./osUpgrade.js";
 export * from "./lvm.js";
 export * from "./migrateVolume.js";
 export * from "./mountpoints.js";

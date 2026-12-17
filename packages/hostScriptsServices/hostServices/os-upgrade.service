@@ -1,0 +1,9 @@
+[Unit]
+Description=Upgrade DAppNode host to the next Debian release
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/src/dappnode/DNCORE/scripts/host/os_upgrade.sh --upgrade
+
+[Install]
+WantedBy=multi-user.target

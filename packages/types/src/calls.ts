@@ -849,6 +849,47 @@ export interface HostOsEndOfLife {
   kernel: string;
 }
 
+export interface OsUpgradeRequirement {
+  title: string;
+  ok: boolean;
+  message: string;
+}
+
+/**
+ * - `interrupted`: the host went down in the middle of the upgrade, which must be resumed
+ */
+export type OsUpgradeState = "none" | "running" | "success" | "failed" | "interrupted";
+
+export interface OsUpgradeStatus {
+  state: OsUpgradeState;
+  /** Step the upgrade is in, or was in when it stopped */
+  step?: string;
+  /** Release names, e.g. "Debian 11 (bullseye)" */
+  from?: string;
+  to?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  message?: string;
+}
+
+/**
+ * In-place upgrade of the host OS to its next major release
+ */
+export interface OsUpgradeInfo {
+  /** e.g. "Debian 11 (bullseye)" */
+  currentRelease: string;
+  /** Next major release. Not set if there is none, or the host OS cannot be upgraded in place */
+  targetRelease?: string;
+  /** A previous upgrade did not finish and must be resumed */
+  isResume: boolean;
+  requirements: OsUpgradeRequirement[];
+  /** Things worth knowing that do not block the upgrade */
+  warnings: string[];
+  canStart: boolean;
+  /** State of the last upgrade, or of the one running */
+  status: OsUpgradeStatus;
+}
+
 export interface AvahiDaemonStatus {
   isAvahiRunning: boolean;
   isAvahiEnabled: boolean;

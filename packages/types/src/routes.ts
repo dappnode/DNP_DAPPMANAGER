@@ -4,6 +4,7 @@ import {
   VpnDevice,
   HostDiagnoseItem,
   HostOsEndOfLife,
+  OsUpgradeInfo,
   EthicalMetricsConfig,
   CoreUpdateData,
   DirectoryItem,
@@ -431,6 +432,18 @@ export interface Routes {
    * Returns the host OS release if it no longer receives security updates, null otherwise
    */
   hostOsEndOfLifeGet: () => Promise<HostOsEndOfLife | null>;
+
+  /**
+   * Returns whether the host OS can be upgraded in place to its next major release,
+   * what is missing to start, and the state of the last upgrade
+   */
+  osUpgradeInfoGet: () => Promise<OsUpgradeInfo>;
+
+  /**
+   * Starts the in-place upgrade of the host OS to its next major release.
+   * The host reboots when it finishes
+   */
+  osUpgradeStart: () => Promise<void>;
 
   /** HTTPs Portal: add the PWA mapping */
   httpsPortalPwaMappingAdd(): Promise<void>;
@@ -1047,6 +1060,8 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   getUserActionLogs: {},
   getHostUptime: {},
   hostOsEndOfLifeGet: {},
+  osUpgradeInfoGet: {},
+  osUpgradeStart: { log: true },
   httpsPortalPwaMappingAdd: { log: true },
   httpsPortalMappingAdd: { log: true },
   httpsPortalMappingRemove: { log: true },
