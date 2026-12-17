@@ -838,6 +838,17 @@ export interface HostInfoScript {
   kernel: string;
 }
 
+/**
+ * Host OS release that no longer receives security updates
+ */
+export interface HostOsEndOfLife {
+  /** Release name, e.g. "Debian 11 (bullseye)" */
+  releaseName: string;
+  /** Month the release stopped receiving security updates, e.g. "August 2026" */
+  endOfLifeMonth: string;
+  kernel: string;
+}
+
 export interface AvahiDaemonStatus {
   isAvahiRunning: boolean;
   isAvahiEnabled: boolean;

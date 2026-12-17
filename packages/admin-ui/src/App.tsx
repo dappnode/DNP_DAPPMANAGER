@@ -19,6 +19,7 @@ import { AppContextIface, Theme } from "types";
 import Smooth from "components/Smooth";
 import { PwaPermissionsAlert, PwaPermissionsModal } from "components/PwaPermissions";
 import { LocalProxyBanner } from "pages/wifi/components/localProxying/LocalProxyBanner";
+import { HostOsEndOfLifeBanner } from "components/HostOsEndOfLifeBanner";
 import { FloatingChatLauncher } from "pages/nexus/components/FloatingChatLauncher";
 import { NexusChatProvider } from "pages/nexus/components/ChatPanel";
 import NexusAuthCallback from "pages/nexus/components/NexusAuthCallback";
@@ -105,6 +106,7 @@ function MainApp({ username }: { username: string }) {
           <div id="main" className={isNexusPage ? "main-no-floating-chat-clearance" : undefined}>
             <ErrorBoundary>
               <LocalProxyBanner />
+              <HostOsEndOfLifeBanner />
               <NotificationsMain />
             </ErrorBoundary>
             <PwaPermissionsAlert />

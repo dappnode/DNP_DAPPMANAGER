@@ -105,6 +105,7 @@ const docsBaseUrl = "https://docs.dappnode.io";
 
 export const docsUrl = {
   main: docsBaseUrl,
+  install: `${docsBaseUrl}/docs/user/install/overview`,
   recoverPasswordGuide: `${docsBaseUrl}/docs/user/getting-started/register#troubleshooting`,
   connectToRouter: `${docsBaseUrl}/docs/user/getting-started/connect-dappnode-to-the-router`,
   connectWifi: `${docsBaseUrl}/docs/user/access-your-dappnode/wifi`,
