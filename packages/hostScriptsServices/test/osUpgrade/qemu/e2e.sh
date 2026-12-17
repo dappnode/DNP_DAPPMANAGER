@@ -162,7 +162,9 @@ install -m 0755 -d /etc/apt/keyrings
 install -m 0644 /tmp/docker.asc /etc/apt/keyrings/docker.asc
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${codename} stable" >/etc/apt/sources.list.d/docker.list
 apt-get update -qq || true
-apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
+# Without the recommended packages (git and others): the security repository of Debian 11
+# has lost files they need, so today they fail to download
+apt-get install -y -qq --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
 # Dappnode Core adds these to the host. The security repository of Debian 11 has lost
 # packages they depend on, so today they may not install: the host is then tested without them
 apt-get install -y -qq needrestart unattended-upgrades >/dev/null 2>&1 ||

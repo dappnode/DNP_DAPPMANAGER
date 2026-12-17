@@ -6,6 +6,7 @@ import { docsUrl, externalUrlProps } from "params";
 import { pathName, subPaths } from "pages/system/data";
 
 const systemBackupPath = `/${pathName}/${subPaths.backup}`;
+const systemHostPath = `/${pathName}/${subPaths.host}`;
 
 /**
  * Red banner shown on every page while the host OS release no longer receives
@@ -32,6 +33,12 @@ export function HostOsEndOfLifeBanner() {
         <a href={docsUrl.install} {...externalUrlProps}>
           Installation guide
         </a>
+        {endOfLife.canUpgradeInPlace && (
+          <>
+            . If you cannot reinstall, you can upgrade the operating system without reinstalling in{" "}
+            <Link to={systemHostPath}>System &gt; Host</Link>.
+          </>
+        )}
       </div>
     </Alert>
   );

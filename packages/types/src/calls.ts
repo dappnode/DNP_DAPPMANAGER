@@ -847,6 +847,8 @@ export interface HostOsEndOfLife {
   /** Month the release stopped receiving security updates, e.g. "August 2026" */
   endOfLifeMonth: string;
   kernel: string;
+  /** Whether the host can be upgraded in place to the next release from System > Host */
+  canUpgradeInPlace: boolean;
 }
 
 export interface OsUpgradeRequirement {
