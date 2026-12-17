@@ -51,9 +51,28 @@ prepare_host() {
     echo "deb cdrom:[Debian GNU/Linux _Install_]/ $(codename) main" >>/etc/apt/sources.list
 }
 
+# Docker as the old Dappnode ISOs left it: Debian's engine and docker-compose, next to
+# Docker's own plugins
+install_old_iso_docker() {
+    apt-get install -y -qq --no-install-recommends docker.io docker-compose >/dev/null 2>&1
+    apt-get install -y -qq docker-buildx-plugin >/dev/null 2>&1
+    apt-mark auto docker-buildx-plugin >/dev/null
+    for package in docker.io docker-compose docker-buildx-plugin; do
+        dpkg-query -W "$package" >/dev/null 2>&1 || {
+            echo "Could not prepare the test host: $package did not install"
+            exit 3
+        }
+    done
+}
+
+is_installed() {
+    dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "ok installed" && echo yes || echo no
+}
+
 case "${1:-}" in
 upgrade-twice)
     prepare_host
+    install_old_iso_docker
     expect "starts on bullseye" "$(codename)" bullseye
 
     check=$(bash $SCRIPT --check)
@@ -82,6 +101,8 @@ upgrade-twice)
     expect "11 -> 12: no bullseye left in sources" "$(grep -rc bullseye /etc/apt/sources.list /etc/apt/sources.list.d | awk -F: '{s+=$2} END {print s}')" 0
     expect "11 -> 12: docker repository switched" "$(grep -c 'debian bookworm stable' /etc/apt/sources.list.d/docker.list)" 1
     expect "11 -> 12: docker package kept and from the new release" "$(dpkg-query -W -f='${Version}' docker-compose-plugin | grep -c bookworm)" 1
+    expect "11 -> 12: debian's docker-compose left alone" "$(dpkg-query -W -f='${Version}' docker-compose | grep -c '^1\.')" 1
+    expect "11 -> 12: docker compose answers" "$(docker compose version >/dev/null 2>&1 && echo ok)" ok
     expect "11 -> 12: firmware component added" "$(grep -cE '^deb .*debian\.org.* non-free non-free-firmware' /etc/apt/sources.list)" 3
     expect "11 -> 12: install media disabled" "$(grep -c '^# deb cdrom:' /etc/apt/sources.list)" 1
     expect "11 -> 12: packages fully installed" "$(dpkg --audit | wc -l)" 0
@@ -97,6 +118,14 @@ upgrade-twice)
     expect "12 -> 13: status state" "$(echo "$status" | field state)" success
     expect "12 -> 13: status from" "$(echo "$status" | field from)" bookworm
     expect "12 -> 13: docker package kept and from the new release" "$(dpkg-query -W -f='${Version}' docker-compose-plugin | grep -c trixie)" 1
+    # Debian 13 has its own compose and buildx, which clash with Docker's plugins
+    expect "12 -> 13: docker's buildx plugin kept" "$(is_installed docker-buildx-plugin)" yes
+    expect "12 -> 13: debian's docker-compose removed" "$(is_installed docker-compose)" no
+    expect "12 -> 13: debian's docker-buildx not installed" "$(is_installed docker-buildx)" no
+    expect "12 -> 13: apt told to keep them out" "$(grep -c '^Package: docker-' /etc/apt/preferences.d/dappnode-docker-plugins)" 2
+    expect "12 -> 13: docker command still there" "$(type docker >/dev/null 2>&1 && echo ok)" ok
+    expect "12 -> 13: docker compose answers" "$(docker compose version >/dev/null 2>&1 && echo ok)" ok
+    expect "12 -> 13: docker-compose answers" "$(docker-compose version >/dev/null 2>&1 && echo ok)" ok
     expect "12 -> 13: docker repository switched" "$(grep -c 'debian trixie stable' /etc/apt/sources.list.d/docker.list)" 1
     expect "12 -> 13: firmware component not duplicated" "$(grep -c 'non-free-firmware non-free-firmware' /etc/apt/sources.list)" 0
     expect "12 -> 13: packages fully installed" "$(dpkg --audit | wc -l)" 0

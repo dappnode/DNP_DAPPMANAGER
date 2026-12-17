@@ -376,16 +376,22 @@ docker_packages() {
     guest "dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' 'docker*' 'containerd*' 2>/dev/null | awk '\$1 == \"ii\" {print \$2}' | sort | tr '\n' ' ' | sed 's/ *\$//'"
 }
 
+# Which of the two ways to call compose answer on the host
+compose_commands() {
+    guest "sudo docker compose version >/dev/null 2>&1 && echo -n 'docker-compose-plugin '; sudo docker-compose version >/dev/null 2>&1 && echo -n 'docker-compose'; true"
+}
+
 # from, to, expected kernel prefix, next target after it
 upgrade_once() {
     local from="$1" to="$2" kernel_prefix="$3" next="$4"
-    local boot_id status state deadline new_boot_id="" docker_packages_before
+    local boot_id status state deadline new_boot_id="" docker_packages_before compose_before
 
     log "Upgrading ${from} to ${to}"
     expect "${from}: check offers ${to}" "$(upgrade_script --check | field targetCodename)" "$to"
     boot_id=$(guest "cat /proc/sys/kernel/random/boot_id")
     docker_packages_before=$(docker_packages)
     echo "      docker packages: ${docker_packages_before}"
+    compose_before=$(compose_commands)
     # Exactly how the dappmanager starts it
     guest "${INSTALL_UPGRADE_FILES} && sudo systemctl start --no-block os-upgrade.service"
 
@@ -429,8 +435,10 @@ upgrade_once() {
     fi
     expect "${from} -> ${to}: the upgrade service did not fail" "$(guest 'systemctl is-failed os-upgrade.service' || true)" inactive
     expect "${to}: next release offered" "$(upgrade_script --check | field targetCodename)" "$next"
-    # New ones may come with the release, none may go
-    expect "${from} -> ${to}: no docker package was removed" "$(LC_ALL=C comm -23 <(tr ' ' '\n' <<<"$docker_packages_before" | LC_ALL=C sort) <(docker_packages | tr ' ' '\n' | LC_ALL=C sort) | tr '\n' ' ')" ""
+    # New ones may come with the release, none may go. Except Debian's docker-compose, which
+    # gives way to Docker's plugin from Debian 13: compose is checked right after
+    expect "${from} -> ${to}: no docker package was removed" "$(LC_ALL=C comm -23 <(tr ' ' '\n' <<<"$docker_packages_before" | grep -vx docker-compose | LC_ALL=C sort) <(docker_packages | tr ' ' '\n' | LC_ALL=C sort) | tr '\n' ' ')" ""
+    expect "${from} -> ${to}: compose answers like before" "$(compose_commands)" "$compose_before"
     guest "uname -r; sudo docker version --format '{{.Server.Version}}'" | sed 's/^/      /'
     collect_logs
     cp "${OUTPUT_DIR}/os_upgrade.log" "${OUTPUT_DIR}/os_upgrade-${from}-to-${to}.log" 2>/dev/null || true
