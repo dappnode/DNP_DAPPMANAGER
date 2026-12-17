@@ -41,13 +41,13 @@ export function getEndOfLifeNotification(support: HostOsSupport): NotificationPa
   return {
     title: `${release} no longer receives security updates`,
     dnpName: params.dappmanagerDnpName,
-    body: `This Dappnode runs **${release}**, which stopped receiving security updates${since}. Its Linux kernel (${support.kernel}) and system packages no longer get fixes for new vulnerabilities.\n\nTo stay protected, upgrade the operating system to a supported release or reinstall Dappnode from the latest ISO.`,
+    body: `This Dappnode runs **${release}**, which stopped receiving security updates${since}. Its Linux kernel (${support.kernel}) and system packages no longer get fixes for new vulnerabilities, which puts this Dappnode and any validator keys on it at risk.\n\nTo stay protected, upgrade the operating system to a supported release or reinstall Dappnode from the latest ISO. Create a full backup in System > Backup first: it can be restored on the new install.`,
     callToAction: {
       title: "View details",
       url: "http://my.dappnode/system/host"
     },
     category: Category.system,
-    priority: Priority.high,
+    priority: Priority.critical,
     status: Status.triggered,
     isBanner: true,
     isRemote: false,

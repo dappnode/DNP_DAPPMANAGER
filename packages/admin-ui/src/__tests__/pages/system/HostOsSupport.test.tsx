@@ -1,5 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from "react-test-renderer";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostOsSupport as HostOsSupportData } from "@dappnode/types";
 import { HostOsSupport, HostOsSupportView } from "../../../pages/system/components/Host/HostOsSupport";
@@ -44,7 +45,7 @@ function text(node: Node): string {
 let renderer: ReactTestRenderer | undefined;
 function render(element: React.ReactElement): ReactTestRenderer {
   act(() => {
-    renderer = create(element);
+    renderer = create(<MemoryRouter initialEntries={["/system/host"]}>{element}</MemoryRouter>);
   });
   return renderer!;
 }
@@ -56,22 +57,29 @@ afterEach(() => {
 });
 
 describe("System > Host > HostOsSupportView", () => {
-  it("warns on an end-of-life release and links to the installation guide", () => {
+  it("warns in red on an end-of-life release and points to the backup and the installation guide", () => {
     const view = render(<HostOsSupportView support={endOfLife} />);
     const content = text(view.toJSON());
 
     expect(content).toContain("No longer receives security updates");
     expect(content).toContain("Debian 11 (bullseye) stopped receiving security updates in August 2026.");
-    expect(content).toContain("Reinstalling erases the disk: back up your validator keys and package data first.");
+    expect(content).toContain("This puts this Dappnode and any validator keys on it at risk.");
+    expect(content).toContain("Reinstalling erases the disk, so first create a full backup in System > Backup");
     expect(content).toContain("Operating system: Debian 11 (bullseye)");
     expect(content).toContain("Kernel: 5.10.0-46-amd64");
     expect(content).not.toContain("Receives security updates until");
     expect(content).not.toContain("cannot tell");
 
-    const link = view.root.findByType("a");
-    expect(link.props.href).toBe("https://docs.dappnode.io/docs/user/install/overview");
-    expect(link.props.target).toBe("_blank");
-    expect(link.props.rel).toBe("noopener noreferrer");
+    const alert = view.root.findByProps({ role: "alert" });
+    expect(alert.props.className).toContain("alert-danger");
+
+    const [backupLink, guideLink] = view.root.findAllByType("a");
+    expect(view.root.findAllByType("a")).toHaveLength(2);
+    expect(backupLink.props.href).toBe("/system/backup");
+    expect(text(backupLink.children as unknown as ReactTestRendererJSON[])).toBe("System > Backup");
+    expect(guideLink.props.href).toBe("https://docs.dappnode.io/docs/user/install/overview");
+    expect(guideLink.props.target).toBe("_blank");
+    expect(guideLink.props.rel).toBe("noopener noreferrer");
   });
 
   it("shows until when a supported release receives updates, without a warning", () => {

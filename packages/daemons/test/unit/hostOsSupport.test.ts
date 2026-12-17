@@ -71,16 +71,16 @@ describe("daemons > hostOsSupport", () => {
   });
 
   describe("getEndOfLifeNotification", () => {
-    it("builds a high priority banner naming the release, the month and the kernel", () => {
+    it("builds a critical banner naming the release, the month, the kernel and the backup", () => {
       const notification = getEndOfLifeNotification(endOfLife);
 
       expect(notification).to.deep.equal({
         title: "Debian 11 (bullseye) no longer receives security updates",
         dnpName: "dappmanager.dnp.dappnode.eth",
-        body: "This Dappnode runs **Debian 11 (bullseye)**, which stopped receiving security updates in August 2026. Its Linux kernel (5.10.0-46-amd64) and system packages no longer get fixes for new vulnerabilities.\n\nTo stay protected, upgrade the operating system to a supported release or reinstall Dappnode from the latest ISO.",
+        body: "This Dappnode runs **Debian 11 (bullseye)**, which stopped receiving security updates in August 2026. Its Linux kernel (5.10.0-46-amd64) and system packages no longer get fixes for new vulnerabilities, which puts this Dappnode and any validator keys on it at risk.\n\nTo stay protected, upgrade the operating system to a supported release or reinstall Dappnode from the latest ISO. Create a full backup in System > Backup first: it can be restored on the new install.",
         callToAction: { title: "View details", url: "http://my.dappnode/system/host" },
         category: Category.system,
-        priority: Priority.high,
+        priority: Priority.critical,
         status: Status.triggered,
         isBanner: true,
         isRemote: false,
