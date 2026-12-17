@@ -2,6 +2,8 @@
 # Runs the OS upgrade end-to-end test (e2e.sh) inside a throwaway container, so the
 # host needs only Docker, plus /dev/kvm for a usable speed. Logs are written to
 # test-output/os-upgrade-e2e at the repository root.
+#   ./run.sh                          upgrades a Debian 11 cloud image
+#   E2E_MODE=dappnode-iso ./run.sh    installs an old Dappnode ISO first and upgrades it
 set -Eeuo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -21,9 +23,16 @@ else
     echo "[WARN] /dev/kvm is missing; the test falls back to slow emulation and may time out"
 fi
 
+# E2E_* settings, such as E2E_MODE, are passed on to the test
+env_args=()
+while IFS= read -r name; do
+    env_args+=(--env "$name")
+done < <(compgen -e | grep '^E2E_' || true)
+
 # VM disks go to an anonymous volume, which --rm removes
 docker run --rm --init \
     "${device_args[@]}" \
+    "${env_args[@]}" \
     --mount type=volume,destination=/var/tmp/e2e \
     --volume "${REPO_ROOT}:${REPO_ROOT}" \
     --env E2E_OUTPUT_DIR="$OUTPUT_DIR" \

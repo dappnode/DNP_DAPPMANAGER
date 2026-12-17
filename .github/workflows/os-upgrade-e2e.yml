@@ -4,6 +4,7 @@
 #   failure and resume paths. No systemd, kernel or reboot.
 # qemu: boots a real Debian 11 machine in QEMU and upgrades it 11 -> 12 -> 13 through
 #   the systemd service, checking it reboots by itself into the new release.
+# dappnode-iso: the same, on a Dappnode installed from one of its old Debian 11 ISOs.
 #
 # Pull requests run on GitHub-hosted runners, which offer KVM. A manual run can
 # target another runner label, for example a self-hosted one with /dev/kvm.
@@ -63,6 +64,36 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: os-upgrade-e2e-logs
+          path: test-output/os-upgrade-e2e/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  dappnode-iso:
+    name: Upgrade a Dappnode installed from a Debian 11 ISO
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Allow access to KVM
+        run: |
+          if [ -e /dev/kvm ] && ! { [ -r /dev/kvm ] && [ -w /dev/kvm ]; }; then
+            sudo -n chmod a+rw /dev/kvm || echo "::warning::Could not open /dev/kvm, the test will be slow"
+          fi
+          [ -e /dev/kvm ] || echo "::warning::/dev/kvm is missing, the test will be slow"
+          df -h / | tail -1
+
+      - name: Install the old Dappnode ISO and upgrade Debian 11 to 12 and to 13
+        env:
+          E2E_MODE: dappnode-iso
+          E2E_TIME_LIMIT: 150m
+        run: bash packages/hostScriptsServices/test/osUpgrade/qemu/run.sh
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-upgrade-e2e-dappnode-iso-logs
           path: test-output/os-upgrade-e2e/
           if-no-files-found: ignore
           retention-days: 7
