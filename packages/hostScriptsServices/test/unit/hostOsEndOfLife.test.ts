@@ -1,6 +1,9 @@
 import "mocha";
 import { expect } from "chai";
-import { getHostOsEndOfLife, osReleases } from "../../src/hostScripts/scripts/hostOsEndOfLife.js";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { getHostOsEndOfLife, inPlaceUpgradeFrom, osReleases } from "../../src/hostScripts/scripts/hostOsEndOfLife.js";
 
 const now = new Date("2026-12-17T12:00:00Z");
 
@@ -12,8 +15,21 @@ describe("hostScripts > hostOsEndOfLife", () => {
       expect(getHostOsEndOfLife(host, now)).to.deep.equal({
         releaseName: "Debian 11 (bullseye)",
         endOfLifeMonth: "August 2026",
-        kernel: "5.10.0-46-amd64"
+        kernel: "5.10.0-46-amd64",
+        canUpgradeInPlace: true
       });
+    });
+
+    it("only offers the in-place upgrade where the upgrade script supports it", () => {
+      const canUpgrade = (os: string, versionCodename: string) =>
+        getHostOsEndOfLife({ os, versionCodename, kernel: "any" }, new Date("2032-01-01T00:00:00Z"))?.canUpgradeInPlace;
+
+      expect(canUpgrade("debian", "bullseye")).to.equal(true);
+      expect(canUpgrade("debian", "bookworm")).to.equal(true);
+      // Debian 10 would need two upgrades to reach a supported release, Debian 13 has no newer one
+      expect(canUpgrade("debian", "buster")).to.equal(false);
+      expect(canUpgrade("debian", "trixie")).to.equal(false);
+      expect(canUpgrade("ubuntu", "focal")).to.equal(false);
     });
 
     it("names the month of the last day, whatever the machine's time zone", () => {
@@ -70,6 +86,18 @@ describe("hostScripts > hostOsEndOfLife", () => {
       const host = { os: "debian", versionCodename: "buster", kernel: "4.19.0-16-amd64" };
 
       expect(getHostOsEndOfLife(host)).to.not.equal(null);
+    });
+  });
+
+  describe("inPlaceUpgradeFrom", () => {
+    it("lists exactly the releases os_upgrade.sh knows how to upgrade", () => {
+      const dir = path.dirname(fileURLToPath(import.meta.url));
+      const script = fs.readFileSync(path.join(dir, "../../hostScripts/os_upgrade.sh"), "utf8");
+      const nextCodename = script.slice(script.indexOf("next_codename() {"), script.indexOf("release_name() {"));
+      const fromScript = [...nextCodename.matchAll(/^\s+([a-z]+)\) echo "[a-z]+" ;;$/gm)].map((m) => m[1]);
+
+      expect(fromScript).to.have.length.greaterThan(0);
+      expect(fromScript).to.deep.equal(inPlaceUpgradeFrom);
     });
   });
 

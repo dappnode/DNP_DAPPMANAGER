@@ -37,7 +37,12 @@ afterEach(() => {
 describe("HostOsEndOfLifeBanner", () => {
   it("shows a red banner with the backup and installation links on an end-of-life release", () => {
     hostOsEndOfLifeGet.mockReturnValue({
-      data: { releaseName: "Debian 11 (bullseye)", endOfLifeMonth: "August 2026", kernel: "5.10.0-46-amd64" }
+      data: {
+        releaseName: "Debian 11 (bullseye)",
+        endOfLifeMonth: "August 2026",
+        kernel: "5.10.0-46-amd64",
+        canUpgradeInPlace: true
+      }
     });
     const view = render();
     const content = text(view.toJSON());
@@ -51,21 +56,45 @@ describe("HostOsEndOfLifeBanner", () => {
     expect(content).toContain(
       "The best way to update is to reinstall Dappnode from scratch: create a full backup in System > Backup, install the latest Dappnode from the ISO (this erases the disk), and restore the backup."
     );
-    expect(content).not.toContain("upgrade the operating system");
 
     expect(view.root.findByProps({ role: "alert" }).props.className).toContain("alert-danger");
 
+    expect(content).toContain(
+      "If you cannot reinstall, you can upgrade the operating system without reinstalling in System > Host."
+    );
+
     const links = view.root.findAllByType("a");
-    expect(links).toHaveLength(2);
+    expect(links).toHaveLength(3);
     expect(links[0].props.href).toBe("/system/backup");
     expect(links[1].props.href).toBe("https://docs.dappnode.io/docs/user/install/overview");
     expect(links[1].props.target).toBe("_blank");
     expect(links[1].props.rel).toBe("noopener noreferrer");
+    expect(links[2].props.href).toBe("/system/host");
+  });
+
+  it("does not mention the in-place upgrade where it is not available", () => {
+    hostOsEndOfLifeGet.mockReturnValue({
+      data: {
+        releaseName: "Ubuntu 20.04 LTS (focal)",
+        endOfLifeMonth: "May 2025",
+        kernel: "5.4.0-216-generic",
+        canUpgradeInPlace: false
+      }
+    });
+    const view = render();
+
+    expect(text(view.toJSON())).not.toContain("without reinstalling");
+    expect(view.root.findAllByType("a")).toHaveLength(2);
   });
 
   it("cannot be dismissed", () => {
     hostOsEndOfLifeGet.mockReturnValue({
-      data: { releaseName: "Debian 11 (bullseye)", endOfLifeMonth: "August 2026", kernel: "5.10.0-46-amd64" }
+      data: {
+        releaseName: "Debian 11 (bullseye)",
+        endOfLifeMonth: "August 2026",
+        kernel: "5.10.0-46-amd64",
+        canUpgradeInPlace: true
+      }
     });
 
     expect(render().root.findAllByType("button")).toHaveLength(0);

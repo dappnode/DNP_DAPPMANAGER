@@ -22,6 +22,12 @@ export const osReleases = [
 ];
 
 /**
+ * Debian releases that hostScripts/os_upgrade.sh can upgrade to the next one.
+ * Must match the releases listed in its next_codename function
+ */
+export const inPlaceUpgradeFrom = ["bullseye", "bookworm"];
+
+/**
  * Returns the host OS release if it no longer receives security updates.
  * Returns null if it still does, or if the release is not in the list.
  */
@@ -36,7 +42,12 @@ export function getHostOsEndOfLife(
   const isEndOfLife = now.getTime() > Date.parse(`${release.endOfLifeDate}T23:59:59.999Z`);
   if (!isEndOfLife) return null;
 
-  return { releaseName: release.name, endOfLifeMonth: formatMonth(release.endOfLifeDate), kernel: hostInfo.kernel };
+  return {
+    releaseName: release.name,
+    endOfLifeMonth: formatMonth(release.endOfLifeDate),
+    kernel: hostInfo.kernel,
+    canUpgradeInPlace: release.os === "debian" && inPlaceUpgradeFrom.includes(release.versionCodename)
+  };
 }
 
 /** "2026-08-31" -> "August 2026" */
