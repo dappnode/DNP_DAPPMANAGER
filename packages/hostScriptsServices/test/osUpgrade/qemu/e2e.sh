@@ -1,13 +1,17 @@
 #!/bin/bash
 # Runs inside the container started by run.sh.
 #
-# Boots a real Debian 11 machine in QEMU, sets it up like a Dappnode host (docker from
-# its apt repository, a container that restarts by itself, the host script and its
-# systemd service at their real paths) and upgrades it twice through the service:
-# 11 -> 12 -> 13. After each upgrade the machine must reboot by itself into the new
-# release and kernel, with docker and the container running again.
+# Boots a real Debian 11 machine in QEMU and upgrades it twice through the host script
+# and its systemd service, at their real paths: 11 -> 12 -> 13. After each upgrade the
+# machine must reboot by itself into the new release and kernel, with docker and its
+# containers running again.
 #
-# It is not a full Dappnode install: the Dappnode packages are not on the machine.
+# E2E_MODE chooses the machine:
+#   cloud-image (default): a Debian 11 cloud image with docker added from its apt
+#     repository. Quick, but it is not a Dappnode.
+#   dappnode-iso: a Dappnode installed from one of its old unattended Debian 11 ISOs
+#     (E2E_DAPPNODE_ISO_URL), with the partitions, boot loader, packages and Dappnode
+#     core that those installs have.
 set -Eeuo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -16,9 +20,16 @@ HOST_SERVICES_DIR=$(cd "${SCRIPT_DIR}/../../../hostServices" && pwd)
 OUTPUT_DIR=${E2E_OUTPUT_DIR:?E2E_OUTPUT_DIR is required}
 WORK_DIR=${E2E_WORK_DIR:-/var/tmp/e2e}
 
+MODE=${E2E_MODE:-cloud-image}
 IMAGE_BASE_URL="https://cloud.debian.org/images/cloud/bullseye/latest"
 IMAGE_NAME="debian-11-generic-amd64.qcow2"
+DAPPNODE_ISO_URL=${E2E_DAPPNODE_ISO_URL:-https://github.com/dappnode/DAppNode/releases/download/v0.2.73/DAppNode-v0.2.73-debian-bullseye-amd64-unattended.iso}
+# Password the Dappnode ISO gives the dappnode user
+DAPPNODE_ISO_PASSWORD=${E2E_SSH_PASSWORD:-dappnode.s0}
+DAPPMANAGER_CONTAINER="DAppNodeCore-dappmanager.dnp.dappnode.eth"
 SSH_PORT=2222
+INSTALL_TIMEOUT_SECONDS=${E2E_INSTALL_TIMEOUT_SECONDS:-2700}
+FIRST_BOOT_TIMEOUT_SECONDS=${E2E_FIRST_BOOT_TIMEOUT_SECONDS:-1200}
 VM_MEMORY_MB=${E2E_VM_MEMORY_MB:-4096}
 VM_CPUS=${E2E_VM_CPUS:-2}
 BOOT_TIMEOUT_SECONDS=${E2E_BOOT_TIMEOUT_SECONDS:-600}
@@ -51,6 +62,28 @@ guest() {
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
         -o ConnectTimeout=5 -o BatchMode=yes \
         dappnode@127.0.0.1 "$@"
+}
+
+# First contact with a Dappnode ISO install, which only accepts its password
+password_guest() {
+    SSHPASS="$DAPPNODE_ISO_PASSWORD" sshpass -e ssh -p "$SSH_PORT" \
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+        -o ConnectTimeout=5 -o PubkeyAuthentication=no -o PreferredAuthentications=password \
+        dappnode@127.0.0.1 "$@"
+}
+
+# The installer and the first boot only talk to the screen: keep a picture of it
+screenshot() { # monitor socket, name
+    printf 'screendump -f png %s\n' "${OUTPUT_DIR}/$2.png" | socat - "UNIX-CONNECT:$1" >/dev/null 2>&1 || true
+    sleep 2
+}
+
+wait_for_guest() { # timeout seconds, command
+    local deadline=$((SECONDS + $1))
+    until guest "$2" >/dev/null 2>&1; do
+        [ "$SECONDS" -lt "$deadline" ] || return 1
+        sleep 15
+    done
 }
 
 guest_codename() {
@@ -96,30 +129,7 @@ trap finish EXIT
 
 mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
 cd "$WORK_DIR"
-
-log "Downloading ${IMAGE_NAME}"
-curl -fsSL --retry 3 -o "$IMAGE_NAME" "${IMAGE_BASE_URL}/${IMAGE_NAME}"
-curl -fsSL --retry 3 -o SHA512SUMS "${IMAGE_BASE_URL}/SHA512SUMS"
-grep " ${IMAGE_NAME}\$" SHA512SUMS | sha512sum --check --status
-
-# A larger disk on top of the image: the first boot grows the root filesystem into it
-qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE_NAME" disk.qcow2 30G
-
 ssh-keygen -q -t ed25519 -N "" -f id_ed25519
-{
-    echo "#cloud-config"
-    echo "users:"
-    echo "  - name: dappnode"
-    echo "    sudo: ALL=(ALL) NOPASSWD:ALL"
-    echo "    shell: /bin/bash"
-    echo "    ssh_authorized_keys:"
-    echo "      - $(cat id_ed25519.pub)"
-} >user-data
-{
-    echo "instance-id: dappnode-os-upgrade-e2e"
-    echo "local-hostname: dappnode-e2e"
-} >meta-data
-cloud-localds seed.iso user-data meta-data
 
 acceleration=(-accel "tcg,thread=multi")
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
@@ -128,33 +138,62 @@ else
     log "[WARN] No KVM access, using slow emulation"
 fi
 
-# The guest reboots inside the same QEMU process, so the serial log covers every boot
-log "Starting the machine"
-qemu-system-x86_64 \
-    "${acceleration[@]}" \
-    -m "$VM_MEMORY_MB" \
-    -smp "$VM_CPUS" \
-    -display none \
-    -serial "file:${OUTPUT_DIR}/serial.log" \
-    -drive "file=${WORK_DIR}/disk.qcow2,format=qcow2,if=virtio" \
-    -drive "file=${WORK_DIR}/seed.iso,format=raw,if=virtio,readonly=on" \
-    -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" \
-    -daemonize \
-    -pidfile "${WORK_DIR}/qemu.pid"
-
-wait_for_ssh "$BOOT_TIMEOUT_SECONDS" || {
-    echo "The machine did not answer over SSH"
-    exit 1
+# Boots disk.qcow2. The guest reboots inside the same QEMU process, so the serial log
+# covers every boot. Extra arguments are passed to QEMU
+start_machine() {
+    qemu-system-x86_64 \
+        "${acceleration[@]}" \
+        -m "$VM_MEMORY_MB" \
+        -smp "$VM_CPUS" \
+        -display none \
+        -serial "file:${OUTPUT_DIR}/serial.log" \
+        -monitor "unix:${WORK_DIR}/monitor.sock,server=on,wait=off" \
+        -drive "file=${WORK_DIR}/disk.qcow2,format=qcow2,if=virtio" \
+        -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" \
+        -daemonize \
+        -pidfile "${WORK_DIR}/qemu.pid" \
+        "$@"
 }
-guest "sudo cloud-init status --wait" >/dev/null 2>&1 || true
-expect "starts on Debian 11" "$(guest_codename)" bullseye
 
-log "Setting the machine up like a Dappnode host"
-# Docker from its apt repository, as scripts/dappnode_install_pre.sh of the installer does.
-# The key is fetched here: an end-of-life release may no longer be able to install curl
-curl -fsSL --retry 3 -o docker.asc https://download.docker.com/linux/debian/gpg
-to_guest docker.asc /tmp/docker.asc
-guest "sudo bash -s" <<'GUEST'
+setup_cloud_image() {
+    log "Downloading ${IMAGE_NAME}"
+    curl -fsSL --retry 3 -o "$IMAGE_NAME" "${IMAGE_BASE_URL}/${IMAGE_NAME}"
+    curl -fsSL --retry 3 -o SHA512SUMS "${IMAGE_BASE_URL}/SHA512SUMS"
+    grep " ${IMAGE_NAME}\$" SHA512SUMS | sha512sum --check --status
+
+    # A larger disk on top of the image: the first boot grows the root filesystem into it
+    qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE_NAME" disk.qcow2 30G
+
+    {
+        echo "#cloud-config"
+        echo "users:"
+        echo "  - name: dappnode"
+        echo "    sudo: ALL=(ALL) NOPASSWD:ALL"
+        echo "    shell: /bin/bash"
+        echo "    ssh_authorized_keys:"
+        echo "      - $(cat id_ed25519.pub)"
+    } >user-data
+    {
+        echo "instance-id: dappnode-os-upgrade-e2e"
+        echo "local-hostname: dappnode-e2e"
+    } >meta-data
+    cloud-localds seed.iso user-data meta-data
+
+    log "Starting the machine"
+    start_machine -drive "file=${WORK_DIR}/seed.iso,format=raw,if=virtio,readonly=on"
+    wait_for_ssh "$BOOT_TIMEOUT_SECONDS" || {
+        echo "The machine did not answer over SSH"
+        exit 1
+    }
+    guest "sudo cloud-init status --wait" >/dev/null 2>&1 || true
+    expect "starts on Debian 11" "$(guest_codename)" bullseye
+
+    log "Setting the machine up like a Dappnode host"
+    # Docker from its apt repository, as scripts/dappnode_install_pre.sh of the installer does.
+    # The key is fetched here: an end-of-life release may no longer be able to install curl
+    curl -fsSL --retry 3 -o docker.asc https://download.docker.com/linux/debian/gpg
+    to_guest docker.asc /tmp/docker.asc
+    guest "sudo bash -s" <<'GUEST'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 codename=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)
@@ -169,9 +208,104 @@ apt-get install -y -qq --no-install-recommends docker-ce docker-ce-cli container
 # packages they depend on, so today they may not install: the host is then tested without them
 apt-get install -y -qq needrestart unattended-upgrades >/dev/null 2>&1 ||
     echo "[INFO] needrestart and unattended-upgrades can no longer be installed on this release"
-docker run -d --restart unless-stopped --name canary alpine:3.18.2 sleep infinity >/dev/null
-mkdir -p /usr/src/dappnode/DNCORE/scripts/host
 GUEST
+}
+
+setup_dappnode_iso() {
+    local installer_pid deadline
+
+    log "Downloading $(basename "$DAPPNODE_ISO_URL")"
+    curl -fsSL --retry 3 -o dappnode.iso "$DAPPNODE_ISO_URL"
+    qemu-img create -q -f qcow2 disk.qcow2 40G
+
+    # The unattended ISO starts by itself and wipes the only disk. When it finishes it
+    # asks for a reboot, which ends this QEMU because of -no-reboot
+    log "Installing the Dappnode ISO"
+    qemu-system-x86_64 \
+        "${acceleration[@]}" \
+        -m "$VM_MEMORY_MB" \
+        -smp "$VM_CPUS" \
+        -display none \
+        -monitor "unix:${WORK_DIR}/installer-monitor.sock,server=on,wait=off" \
+        -drive "file=${WORK_DIR}/disk.qcow2,format=qcow2,if=virtio" \
+        -cdrom "${WORK_DIR}/dappnode.iso" \
+        -boot d \
+        -nic "user,model=virtio-net-pci" \
+        -no-reboot &
+    installer_pid=$!
+    deadline=$((SECONDS + INSTALL_TIMEOUT_SECONDS))
+    while kill -0 "$installer_pid" 2>/dev/null; do
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            screenshot "${WORK_DIR}/installer-monitor.sock" installer-timeout
+            kill "$installer_pid" 2>/dev/null || true
+            echo "The installer did not finish in ${INSTALL_TIMEOUT_SECONDS} seconds, see installer-timeout.png"
+            exit 1
+        fi
+        # A picture every five minutes shows where a stuck installer stopped
+        [ $((SECONDS % 300)) -lt 10 ] && screenshot "${WORK_DIR}/installer-monitor.sock" installer-progress
+        sleep 10
+    done
+    log "The installer finished"
+
+    log "Starting the installed Dappnode"
+    start_machine
+    deadline=$((SECONDS + BOOT_TIMEOUT_SECONDS))
+    until password_guest true 2>/dev/null; do
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            screenshot "${WORK_DIR}/monitor.sock" first-boot-no-ssh
+            echo "The installed Dappnode did not answer over SSH, see first-boot-no-ssh.png"
+            exit 1
+        fi
+        sleep 5
+    done
+    # From here on, the key and sudo without a password, like in the cloud image
+    password_guest "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >>~/.ssh/authorized_keys" <id_ed25519.pub
+    guest "sudo -S -p '' sh -c 'echo \"dappnode ALL=(ALL) NOPASSWD:ALL\" >/etc/sudoers.d/e2e'" <<<"$DAPPNODE_ISO_PASSWORD"
+    expect "installed from the ISO on Debian 11" "$(guest_codename)" bullseye
+
+    # The first boot loads the Dappnode packages and then runs a self-test on the screen
+    # that waits for a key. The test is skipped: reboot once the packages are loaded
+    log "Waiting for the first boot to load the Dappnode packages"
+    # Done when the self-test is on screen, or the first boot script has ended in any way.
+    # The brackets keep pgrep from matching this very command
+    if ! wait_for_guest "$FIRST_BOOT_TIMEOUT_SECONDS" "pgrep -f '[d]appnode_test_install.sh' || ! test -e /usr/src/dappnode/.firstboot || systemctl show -p SubState --value rc-local.service | grep -qE 'exited|failed'"; then
+        screenshot "${WORK_DIR}/monitor.sock" first-boot-timeout
+        guest "sudo tail -n 40 /usr/src/dappnode/logs/install.log /usr/src/dappnode/install.log 2>/dev/null" || true
+        echo "The first boot did not load the Dappnode packages, see first-boot-timeout.png"
+        exit 1
+    fi
+    screenshot "${WORK_DIR}/monitor.sock" first-boot
+    guest "sudo rm -f /usr/src/dappnode/.firstboot; sudo systemctl reboot" || true
+    sleep 20
+    wait_for_ssh "$BOOT_TIMEOUT_SECONDS" || {
+        echo "The Dappnode did not come back after its first reboot"
+        exit 1
+    }
+
+    log "Waiting for the Dappnode core to start"
+    if ! wait_for_guest "$FIRST_BOOT_TIMEOUT_SECONDS" "sudo docker ps --format '{{.Names}}' | grep -Fxq ${DAPPMANAGER_CONTAINER}"; then
+        screenshot "${WORK_DIR}/monitor.sock" core-timeout
+        guest "sudo docker ps -a --format '{{.Names}} {{.Status}}'" || true
+        echo "The Dappnode core did not start"
+        exit 1
+    fi
+    expect "dappmanager running before the upgrade" "$(guest "sudo docker inspect -f '{{.State.Running}}' ${DAPPMANAGER_CONTAINER}")" true
+    log "The host as the ISO left it:"
+    guest "grep -hv '^#' /etc/apt/sources.list /etc/apt/sources.list.d/*.list | grep .; uname -r; sudo docker version --format '{{.Server.Version}}'; lsblk -o NAME,TYPE,SIZE,MOUNTPOINT | head -12; sudo docker ps --format '{{.Names}}'" | sed 's/^/      /'
+}
+
+case "$MODE" in
+cloud-image) setup_cloud_image ;;
+dappnode-iso) setup_dappnode_iso ;;
+*)
+    echo "Unknown E2E_MODE: $MODE"
+    exit 2
+    ;;
+esac
+
+# A container of our own that must come back after every reboot
+guest "sudo docker run -d --restart unless-stopped --name canary alpine:3.18.2 sleep infinity" >/dev/null
+guest "sudo mkdir -p /usr/src/dappnode/DNCORE/scripts/host /usr/src/dappnode/logs"
 
 to_guest "${HOST_SCRIPTS_DIR}/os_upgrade.sh" /tmp/os_upgrade.sh
 to_guest "${HOST_SERVICES_DIR}/os-upgrade.service" /tmp/os-upgrade.service
@@ -225,6 +359,11 @@ upgrade_once() {
     done
     expect "${from} -> ${to}: docker is active" "$(guest 'systemctl is-active docker')" active
     expect "${from} -> ${to}: canary container running again" "$(guest "sudo docker inspect -f '{{.State.Running}}' canary")" true
+    if [ "$MODE" = "dappnode-iso" ]; then
+        wait_for_guest 300 "sudo docker ps --format '{{.Names}}' | grep -Fxq ${DAPPMANAGER_CONTAINER}" || true
+        expect "${from} -> ${to}: dappmanager running again" "$(guest "sudo docker inspect -f '{{.State.Running}}' ${DAPPMANAGER_CONTAINER}")" true
+        guest "sudo docker ps --format '{{.Names}} {{.Status}}'" | sed 's/^/      /'
+    fi
     expect "${from} -> ${to}: the upgrade service did not fail" "$(guest 'systemctl is-failed os-upgrade.service' || true)" inactive
     expect "${to}: next release offered" "$(guest "sudo bash ${GUEST_SCRIPT} --check" | field targetCodename)" "$next"
     guest "uname -r; sudo docker version --format '{{.Server.Version}}'" | sed 's/^/      /'
