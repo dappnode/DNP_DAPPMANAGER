@@ -21,8 +21,8 @@ export function HostOsEndOfLife() {
       <SubTitle>Operating system</SubTitle>
       <Alert variant="danger">
         <div className="mb-2">
-          <strong>{endOfLife.releaseName} no longer receives security updates.</strong> They stopped on{" "}
-          {endOfLife.endOfLifeDate}. Its Linux kernel ({endOfLife.kernel}) and system packages no longer get fixes for
+          <strong>{endOfLife.releaseName} no longer receives security updates.</strong> They stopped in{" "}
+          {endOfLife.endOfLifeMonth}. Its Linux kernel ({endOfLife.kernel}) and system packages no longer get fixes for
           new vulnerabilities, so updating the host does not help. This puts this Dappnode and any validator keys on it
           at risk.
         </div>

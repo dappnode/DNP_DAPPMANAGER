@@ -6,14 +6,22 @@ const now = new Date("2026-12-17T12:00:00Z");
 
 describe("hostScripts > hostOsEndOfLife", () => {
   describe("getHostOsEndOfLife", () => {
-    it("returns the release, its date and the kernel when the release is end of life", () => {
+    it("returns the release, the month it ended and the kernel when the release is end of life", () => {
       const host = { os: "debian", versionCodename: "bullseye", kernel: "5.10.0-46-amd64" };
 
       expect(getHostOsEndOfLife(host, now)).to.deep.equal({
         releaseName: "Debian 11 (bullseye)",
-        endOfLifeDate: "2026-08-31",
+        endOfLifeMonth: "August 2026",
         kernel: "5.10.0-46-amd64"
       });
+    });
+
+    it("names the month of the last day, whatever the machine's time zone", () => {
+      const month = (versionCodename: string, os = "debian") =>
+        getHostOsEndOfLife({ os, versionCodename, kernel: "any" }, now)?.endOfLifeMonth;
+
+      expect(month("buster")).to.equal("June 2024");
+      expect(month("focal", "ubuntu")).to.equal("May 2025");
     });
 
     it("returns null for every release that is still supported", () => {

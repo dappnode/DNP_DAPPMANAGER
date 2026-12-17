@@ -11,11 +11,15 @@ const CHECK_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
 const REMINDER_INTERVAL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const CORRELATION_ID = "core-host-os-end-of-life";
 
-export function getEndOfLifeNotification({ releaseName, endOfLifeDate, kernel }: HostOsEndOfLife): NotificationPayload {
+export function getEndOfLifeNotification({
+  releaseName,
+  endOfLifeMonth,
+  kernel
+}: HostOsEndOfLife): NotificationPayload {
   return {
     title: `${releaseName} no longer receives security updates`,
     dnpName: params.dappmanagerDnpName,
-    body: `This Dappnode runs **${releaseName}**, which stopped receiving security updates on ${endOfLifeDate}. Its Linux kernel (${kernel}) and system packages no longer get fixes for new vulnerabilities, which puts this Dappnode and any validator keys on it at risk.\n\nTo stay protected, upgrade the operating system to a supported release or reinstall Dappnode from the latest ISO. Create a full backup in System > Backup first: it can be restored on the new install.`,
+    body: `This Dappnode runs **${releaseName}**, which stopped receiving security updates in ${endOfLifeMonth}. Its Linux kernel (${kernel}) and system packages no longer get fixes for new vulnerabilities, which puts this Dappnode and any validator keys on it at risk.\n\nTo stay protected, upgrade the operating system to a supported release or reinstall Dappnode from the latest ISO. Create a full backup in System > Backup first: it can be restored on the new install.`,
     callToAction: {
       title: "View details",
       url: "http://my.dappnode/system/host"

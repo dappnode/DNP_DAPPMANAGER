@@ -36,5 +36,14 @@ export function getHostOsEndOfLife(
   const isEndOfLife = now.getTime() > Date.parse(`${release.endOfLifeDate}T23:59:59.999Z`);
   if (!isEndOfLife) return null;
 
-  return { releaseName: release.name, endOfLifeDate: release.endOfLifeDate, kernel: hostInfo.kernel };
+  return { releaseName: release.name, endOfLifeMonth: formatMonth(release.endOfLifeDate), kernel: hostInfo.kernel };
+}
+
+/** "2026-08-31" -> "August 2026" */
+function formatMonth(date: string): string {
+  return new Date(`${date}T00:00:00.000Z`).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC"
+  });
 }

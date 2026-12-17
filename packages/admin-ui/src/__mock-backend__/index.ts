@@ -231,7 +231,7 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
   getHostUptime: async () => "1 week, 1 day, 5 hours, 10 minutes",
   hostOsEndOfLifeGet: async () => ({
     releaseName: "Debian 11 (bullseye)",
-    endOfLifeDate: "2026-08-31",
+    endOfLifeMonth: "August 2026",
     kernel: "5.10.0-46-amd64"
   }),
   ipfsTest: async () => {},

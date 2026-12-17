@@ -844,8 +844,8 @@ export interface HostInfoScript {
 export interface HostOsEndOfLife {
   /** Release name, e.g. "Debian 11 (bullseye)" */
   releaseName: string;
-  /** Last day (YYYY-MM-DD) the release received security updates */
-  endOfLifeDate: string;
+  /** Month the release stopped receiving security updates, e.g. "August 2026" */
+  endOfLifeMonth: string;
   kernel: string;
 }
 

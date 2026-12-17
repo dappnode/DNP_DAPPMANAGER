@@ -37,13 +37,13 @@ afterEach(() => {
 describe("System > Host > HostOsEndOfLife", () => {
   it("shows a red warning with the backup and installation links on an end-of-life release", () => {
     hostOsEndOfLifeGet.mockReturnValue({
-      data: { releaseName: "Debian 11 (bullseye)", endOfLifeDate: "2026-08-31", kernel: "5.10.0-46-amd64" }
+      data: { releaseName: "Debian 11 (bullseye)", endOfLifeMonth: "August 2026", kernel: "5.10.0-46-amd64" }
     });
     const view = render();
     const content = text(view.toJSON());
 
     expect(content).toContain("OPERATING SYSTEM");
-    expect(content).toContain("Debian 11 (bullseye) no longer receives security updates. They stopped on 2026-08-31.");
+    expect(content).toContain("Debian 11 (bullseye) no longer receives security updates. They stopped in August 2026.");
     expect(content).toContain("Its Linux kernel (5.10.0-46-amd64) and system packages no longer get fixes");
     expect(content).toContain("This puts this Dappnode and any validator keys on it at risk.");
     expect(content).toContain("Reinstalling erases the disk, so first create a full backup in System > Backup");
