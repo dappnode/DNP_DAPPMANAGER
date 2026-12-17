@@ -150,19 +150,23 @@ guest "sudo cloud-init status --wait" >/dev/null 2>&1 || true
 expect "starts on Debian 11" "$(guest_codename)" bullseye
 
 log "Setting the machine up like a Dappnode host"
-# Docker from its apt repository, as scripts/dappnode_install_pre.sh of the installer does,
-# plus the packages Dappnode Core adds to the host
+# Docker from its apt repository, as scripts/dappnode_install_pre.sh of the installer does.
+# The key is fetched here: an end-of-life release may no longer be able to install curl
+curl -fsSL --retry 3 -o docker.asc https://download.docker.com/linux/debian/gpg
+to_guest docker.asc /tmp/docker.asc
 guest "sudo bash -s" <<'GUEST'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq ca-certificates curl lsb-release needrestart unattended-upgrades >/dev/null
+codename=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)
 install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
-chmod a+r /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(lsb_release -cs) stable" >/etc/apt/sources.list.d/docker.list
-apt-get update -qq
+install -m 0644 /tmp/docker.asc /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${codename} stable" >/etc/apt/sources.list.d/docker.list
+apt-get update -qq || true
 apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
+# Dappnode Core adds these to the host. The security repository of Debian 11 has lost
+# packages they depend on, so today they may not install: the host is then tested without them
+apt-get install -y -qq needrestart unattended-upgrades >/dev/null 2>&1 ||
+    echo "[INFO] needrestart and unattended-upgrades can no longer be installed on this release"
 docker run -d --restart unless-stopped --name canary alpine:3.18.2 sleep infinity >/dev/null
 mkdir -p /usr/src/dappnode/DNCORE/scripts/host
 GUEST

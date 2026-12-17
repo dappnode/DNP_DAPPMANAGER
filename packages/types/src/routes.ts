@@ -435,7 +435,8 @@ export interface Routes {
 
   /**
    * Returns whether the host OS can be upgraded in place to its next major release,
-   * what is missing to start, and the state of the last upgrade
+   * what is missing to start, and the state of the last upgrade.
+   * The upgrade is only offered once the current release is end of life
    */
   osUpgradeInfoGet: () => Promise<OsUpgradeInfo>;
 

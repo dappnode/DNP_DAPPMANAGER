@@ -878,7 +878,10 @@ export interface OsUpgradeStatus {
 export interface OsUpgradeInfo {
   /** e.g. "Debian 11 (bullseye)" */
   currentRelease: string;
-  /** Next major release. Not set if there is none, or the host OS cannot be upgraded in place */
+  /**
+   * Next major release. Only set when the current release is end of life, or to
+   * finish an upgrade that stopped half way
+   */
   targetRelease?: string;
   /** A previous upgrade did not finish and must be resumed */
   isResume: boolean;

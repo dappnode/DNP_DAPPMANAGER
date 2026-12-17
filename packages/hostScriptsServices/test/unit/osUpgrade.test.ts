@@ -5,6 +5,7 @@ import {
   OS_UPGRADE_BACKUP_MAX_AGE_MS,
   debianReleaseName,
   getOsUpgradeRequirements,
+  getOsUpgradeTarget,
   parseOsUpgradeCheck,
   parseOsUpgradeStatus
 } from "../../src/hostScripts/scripts/osUpgrade.js";
@@ -101,6 +102,37 @@ describe("hostScripts > osUpgrade", () => {
       expect(debianReleaseName("bullseye")).to.equal("Debian 11 (bullseye)");
       expect(debianReleaseName("trixie")).to.equal("Debian 13 (trixie)");
       expect(debianReleaseName("forky")).to.equal("forky");
+    });
+  });
+
+  describe("getOsUpgradeTarget", () => {
+    const today = new Date(now);
+    const bookworm: OsUpgradeCheck = { ...readyCheck, currentCodename: "bookworm", targetCodename: "trixie" };
+
+    it("offers the next release when the current one is end of life", () => {
+      expect(getOsUpgradeTarget(readyCheck, today)).to.equal("bookworm");
+    });
+
+    it("offers nothing while the current release is still supported", () => {
+      expect(getOsUpgradeTarget(bookworm, today)).to.equal(undefined);
+      // bookworm stops receiving updates on 2028-06-30
+      expect(getOsUpgradeTarget(bookworm, new Date("2028-06-30T12:00:00Z"))).to.equal(undefined);
+      expect(getOsUpgradeTarget(bookworm, new Date("2028-07-01T00:00:00Z"))).to.equal("trixie");
+    });
+
+    it("always lets an interrupted upgrade finish, even if the host already reports the new release", () => {
+      const halfUpgraded = { ...bookworm, targetCodename: "bookworm", resumeTarget: "bookworm" };
+      expect(getOsUpgradeTarget(halfUpgraded, today)).to.equal("bookworm");
+    });
+
+    it("offers nothing on the latest release, on unknown releases or on other systems", () => {
+      expect(getOsUpgradeTarget({ ...readyCheck, currentCodename: "trixie", targetCodename: "" }, today)).to.equal(
+        undefined
+      );
+      expect(getOsUpgradeTarget({ ...readyCheck, currentCodename: "forky", targetCodename: "" }, today)).to.equal(
+        undefined
+      );
+      expect(getOsUpgradeTarget({ ...readyCheck, os: "ubuntu", currentCodename: "focal" }, today)).to.equal(undefined);
     });
   });
 

@@ -93,11 +93,14 @@ is_dpkg_healthy() {
 }
 
 can_reach_release() {
-    local url="http://deb.debian.org/debian/dists/$1/Release"
+    local host="deb.debian.org" path="/debian/dists/$1/Release"
     if type curl >/dev/null 2>&1; then
-        curl -fsSI --max-time 20 "$url" >/dev/null 2>&1
+        curl -fsSI --max-time 20 "http://${host}${path}" >/dev/null 2>&1
+    elif type wget >/dev/null 2>&1; then
+        wget -q --spider --timeout=20 "http://${host}${path}" >/dev/null 2>&1
     else
-        wget -q --spider --timeout=20 "$url" >/dev/null 2>&1
+        # Neither tool is guaranteed on the host: ask with bash alone
+        timeout 20 bash -c 'exec 3<>"/dev/tcp/$1/80" && printf "HEAD %s HTTP/1.0\r\nHost: %s\r\n\r\n" "$2" "$1" >&3 && head -n 1 <&3 | grep -q " 200 "' _ "$host" "$path" >/dev/null 2>&1
     fi
 }
 

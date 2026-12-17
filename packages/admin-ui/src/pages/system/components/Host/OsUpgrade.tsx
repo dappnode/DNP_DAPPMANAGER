@@ -13,6 +13,7 @@ import { FullBackupCreate } from "pages/system/components/Backup";
 import "./osUpgrade.scss";
 
 const POLL_INTERVAL_MS = 15 * 1000;
+const RESULT_VISIBLE_MS = 7 * 24 * 60 * 60 * 1000;
 const steps = ["Before you start", "Back up", "Upgrade"];
 const backupRequirementTitle = "Full backup downloaded";
 
@@ -29,7 +30,8 @@ const runningStepLabels: Record<string, string> = {
 
 /**
  * Wizard to upgrade the host OS in place to its next major release.
- * Renders nothing when there is no newer release and no upgrade ever ran.
+ * It is only offered when the current release is end of life. Otherwise it
+ * renders nothing, except for the result of an upgrade that ran recently.
  */
 export function OsUpgrade() {
   const infoReq = useApi.osUpgradeInfoGet();
@@ -42,7 +44,7 @@ export function OsUpgrade() {
 
   const info = infoReq.data;
   if (!info) return null;
-  if (!info.targetRelease && info.status.state === "none") return null;
+  if (!info.targetRelease && !hasRecentResult(info)) return null;
 
   return (
     <>
@@ -82,20 +84,23 @@ export function OsUpgradeWizard({ info, onRefresh }: { info: OsUpgradeInfo; onRe
 
           {step === 0 && (
             <>
-              <p>
-                This upgrades the operating system underneath Dappnode from {info.currentRelease} to {targetRelease},
-                without reinstalling. <strong>Reinstalling Dappnode from scratch is the safer way to update.</strong>{" "}
-                Use this upgrade only if you cannot reinstall.
-              </p>
-              <ul>
-                <li>It can take up to an hour. Your packages, validators included, stop during part of it.</li>
-                <li>The Dappnode reboots by itself at the end.</li>
-                <li>
-                  It cannot be undone. If it fails half way, you may need a screen and a keyboard on the machine, or to
-                  reinstall and restore your backup.
-                </li>
-                <li>Do not power off the Dappnode while it runs.</li>
-              </ul>
+              <Alert variant="warning">
+                <p>
+                  {info.currentRelease} no longer receives security updates. This upgrades the operating system
+                  underneath Dappnode to {targetRelease}, without reinstalling.{" "}
+                  <strong>Reinstalling Dappnode from scratch is the safer way to update.</strong> Use this upgrade only
+                  if you cannot reinstall.
+                </p>
+                <ul className="mb-0">
+                  <li>It can take up to an hour. Your packages, validators included, stop during part of it.</li>
+                  <li>The Dappnode reboots by itself at the end.</li>
+                  <li>
+                    It cannot be undone. If it fails half way, you may need a screen and a keyboard on the machine, or
+                    to reinstall and restore your backup.
+                  </li>
+                  <li>Do not power off the Dappnode while it runs.</li>
+                </ul>
+              </Alert>
               <Button variant="dappnode" onClick={() => setStep(1)}>
                 Continue
               </Button>
@@ -146,6 +151,13 @@ export function OsUpgradeWizard({ info, onRefresh }: { info: OsUpgradeInfo; onRe
   );
 }
 
+/** Without an upgrade to offer, the result of the last one is worth showing for a week */
+function hasRecentResult({ status }: OsUpgradeInfo): boolean {
+  if (status.state === "none") return false;
+  if (status.state !== "success" || !status.finishedAt) return true;
+  return Date.now() - Date.parse(status.finishedAt) < RESULT_VISIBLE_MS;
+}
+
 function hasBackup(info: OsUpgradeInfo): boolean {
   return info.requirements.some((requirement) => requirement.title === backupRequirementTitle && requirement.ok);
 }
@@ -177,17 +189,10 @@ function RequirementList({ requirements }: { requirements: OsUpgradeRequirement[
 
 /** Result of the last upgrade, if one ran */
 function LastUpgradeNotice({ info }: { info: OsUpgradeInfo }) {
-  const { status, targetRelease } = info;
+  const { status } = info;
 
   if (status.state === "success") {
-    return (
-      <Alert variant="success">
-        {status.message}.{" "}
-        {targetRelease
-          ? `A newer release, ${targetRelease}, is available: you can upgrade again.`
-          : "This is the latest release."}
-      </Alert>
-    );
+    return <Alert variant="success">{status.message}.</Alert>;
   }
 
   if (status.state === "interrupted") {
