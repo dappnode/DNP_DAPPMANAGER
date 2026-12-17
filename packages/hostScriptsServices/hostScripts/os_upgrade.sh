@@ -28,6 +28,7 @@ STATE_DIR="/var/lib/dappnode/os-upgrade"
 TARGET_FILE="${STATE_DIR}/target"
 SOURCES_BACKUP_DIR="${STATE_DIR}/sources-backup"
 LOCK_FILE="${STATE_DIR}/lock"
+DOCKER_PREFERENCES_FILE="/etc/apt/preferences.d/dappnode-docker-plugins"
 SERVICE_NAME="os-upgrade.service"
 
 # Minimum free space, in MB, to start an upgrade
@@ -104,15 +105,45 @@ can_reach_release() {
     fi
 }
 
+is_installed() {
+    dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "ok installed"
+}
+
 # Old installs have Docker packages that apt considers no longer needed, like the
 # compose plugin next to Debian's own docker.io. Dappnode uses them: keep them all
 keep_docker_packages() {
     local package
     for package in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker.io docker-compose; do
-        if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "ok installed"; then
+        if is_installed "$package"; then
             apt-mark manual "$package" >/dev/null 2>&1 || log "Could not mark ${package} as needed"
         fi
     done
+}
+
+# From Debian 13, Debian's own docker-compose and docker-buildx install the same files as
+# Docker's plugins, and dpkg stops the upgrade when it finds both. Dappnode uses Docker's
+# plugins: where one is installed, Debian's package is removed and apt is told to never
+# install it. Takes the target release
+prefer_docker_plugins() {
+    local tool
+    # Debian 12 still has the old docker-compose, which does not clash
+    [ "$1" = "bookworm" ] && return 0
+
+    rm -f "$DOCKER_PREFERENCES_FILE"
+    for tool in compose buildx; do
+        is_installed "docker-${tool}-plugin" || continue
+        log "Keeping Docker's ${tool} plugin instead of Debian's docker-${tool}"
+        printf 'Package: docker-%s\nPin: release *\nPin-Priority: -1\n\n' "$tool" >>"$DOCKER_PREFERENCES_FILE" || return 1
+        if is_installed "docker-${tool}"; then
+            apt-get "${APT_OPTIONS[@]}" remove "docker-${tool}" || return 1
+        fi
+    done
+
+    # Debian's docker-compose was also the docker-compose command, which old scripts call
+    if is_installed docker-compose-plugin && ! type docker-compose >/dev/null 2>&1; then
+        printf '#!/bin/bash\ndocker compose "$@"\n' >/usr/local/bin/docker-compose || return 1
+        chmod +x /usr/local/bin/docker-compose
+    fi
 }
 
 is_service_active() {
@@ -307,6 +338,8 @@ upgrade() {
 
     # Point of no return: from here a failure must be resumed, not rolled back
     set_step "installing"
+    prefer_docker_plugins "$TARGET_CODENAME" ||
+        fail "Could not prepare the Docker packages for ${TARGET_CODENAME}. Run the upgrade again to resume it"
     apt-get "${APT_OPTIONS[@]}" upgrade --without-new-pkgs ||
         fail "The upgrade stopped while installing. Do not power off the host. Run the upgrade again to resume it"
     apt-get "${APT_OPTIONS[@]}" full-upgrade ||
