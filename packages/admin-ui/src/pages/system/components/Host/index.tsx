@@ -6,7 +6,6 @@ import { UpdateUpgrade } from "./UpdateUpgrade";
 import { DockerUpgrade } from "./DockerUpgrade";
 import { SshManager } from "./SshManager";
 import ChangeHostUserPassword from "./ChangeHostUserPassword";
-import { HostOsEndOfLife } from "./HostOsEndOfLife";
 import Card from "components/Card";
 import { useApi } from "api";
 
@@ -19,8 +18,6 @@ export default function Host() {
 
   return (
     <>
-      <HostOsEndOfLife />
-
       <SubTitle>SSH</SubTitle>
       <SshManager />
 

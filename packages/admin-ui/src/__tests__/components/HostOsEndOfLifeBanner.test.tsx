@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from "react-test-renderer";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostOsEndOfLife } from "../../../pages/system/components/Host/HostOsEndOfLife";
+import { HostOsEndOfLifeBanner } from "../../components/HostOsEndOfLifeBanner";
 
 const { hostOsEndOfLifeGet } = vi.hoisted(() => ({ hostOsEndOfLifeGet: vi.fn() }));
 vi.mock("api", () => ({ useApi: { hostOsEndOfLifeGet } }));
@@ -20,8 +20,8 @@ let renderer: ReactTestRenderer | undefined;
 function render(): ReactTestRenderer {
   act(() => {
     renderer = create(
-      <MemoryRouter initialEntries={["/system/host"]}>
-        <HostOsEndOfLife />
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <HostOsEndOfLifeBanner />
       </MemoryRouter>
     );
   });
@@ -34,18 +34,18 @@ afterEach(() => {
   hostOsEndOfLifeGet.mockReset();
 });
 
-describe("System > Host > HostOsEndOfLife", () => {
-  it("shows a red warning with the backup and installation links on an end-of-life release", () => {
+describe("HostOsEndOfLifeBanner", () => {
+  it("shows a red banner with the backup and installation links on an end-of-life release", () => {
     hostOsEndOfLifeGet.mockReturnValue({
       data: { releaseName: "Debian 11 (bullseye)", endOfLifeMonth: "August 2026", kernel: "5.10.0-46-amd64" }
     });
     const view = render();
     const content = text(view.toJSON());
 
-    expect(content).toContain("OPERATING SYSTEM");
-    expect(content).toContain("Debian 11 (bullseye) no longer receives security updates. They stopped in August 2026.");
-    expect(content).toContain("Its Linux kernel (5.10.0-46-amd64) and system packages no longer get fixes");
-    expect(content).toContain("This puts this Dappnode and any validator keys on it at risk.");
+    expect(content).toContain("Debian 11 (bullseye) no longer receives security updates");
+    expect(content).toContain("Its security updates stopped in August 2026.");
+    expect(content).toContain("The Linux kernel (5.10.0-46-amd64) and system packages no longer get fixes");
+    expect(content).toContain("which puts this Dappnode and any validator keys on it at risk.");
     expect(content).toContain("Reinstalling erases the disk, so first create a full backup in System > Backup");
 
     expect(view.root.findByProps({ role: "alert" }).props.className).toContain("alert-danger");
@@ -56,6 +56,14 @@ describe("System > Host > HostOsEndOfLife", () => {
     expect(links[1].props.href).toBe("https://docs.dappnode.io/docs/user/install/overview");
     expect(links[1].props.target).toBe("_blank");
     expect(links[1].props.rel).toBe("noopener noreferrer");
+  });
+
+  it("cannot be dismissed", () => {
+    hostOsEndOfLifeGet.mockReturnValue({
+      data: { releaseName: "Debian 11 (bullseye)", endOfLifeMonth: "August 2026", kernel: "5.10.0-46-amd64" }
+    });
+
+    expect(render().root.findAllByType("button")).toHaveLength(0);
   });
 
   it("renders nothing when the release is supported or unknown", () => {

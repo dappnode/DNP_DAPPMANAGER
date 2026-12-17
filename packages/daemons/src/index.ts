@@ -9,7 +9,6 @@ import { startTelegramBotDaemon } from "./telegramBot/index.js";
 import { startBindDaemon } from "./bind/index.js";
 import { startInternetConnectionDaemon } from "./internetConnection/index.js";
 import { startHostRebootDaemon } from "./hostReboot/index.js";
-import { startHostOsEndOfLifeDaemon } from "./hostOsEndOfLife/index.js";
 import { startRepositoryHealthDaemon } from "./repositoryHealth/index.js";
 import { setMaxListeners } from "events"; // Import setMaxListeners
 import { startDockerNetworkConfigsDaemon } from "./dockerNetworkConfigs/index.js";
@@ -27,7 +26,7 @@ export function startDaemons(
   signal: AbortSignal
 ): void {
   // Increase the max listeners for AbortSignal. default is 10
-  setMaxListeners(13, signal);
+  setMaxListeners(12, signal);
 
   startAutoUpdatesDaemon(dappnodeInstaller, signal);
   startDiskUsageDaemon(signal);
@@ -38,10 +37,7 @@ export function startDaemons(
   startTelegramBotDaemon();
   startBindDaemon(signal);
   startInternetConnectionDaemon(signal);
-  if (!params.DISABLE_HOST_SCRIPTS) {
-    startHostRebootDaemon(signal);
-    startHostOsEndOfLifeDaemon(signal);
-  }
+  if (!params.DISABLE_HOST_SCRIPTS) startHostRebootDaemon(signal);
   startRepositoryHealthDaemon(signal);
   startDockerNetworkConfigsDaemon(signal, execution, consensus, signer, mevBoost);
 }
