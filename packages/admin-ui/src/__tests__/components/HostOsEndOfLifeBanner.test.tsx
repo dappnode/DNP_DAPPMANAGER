@@ -43,10 +43,15 @@ describe("HostOsEndOfLifeBanner", () => {
     const content = text(view.toJSON());
 
     expect(content).toContain("Debian 11 (bullseye) no longer receives security updates");
-    expect(content).toContain("Its security updates stopped in August 2026.");
-    expect(content).toContain("The Linux kernel (5.10.0-46-amd64) and system packages no longer get fixes");
-    expect(content).toContain("which puts this Dappnode and any validator keys on it at risk.");
-    expect(content).toContain("Reinstalling erases the disk, so first create a full backup in System > Backup");
+    expect(content).toContain(
+      "Your Dappnode is based on Debian 11 (bullseye), the Linux operating system that runs underneath it."
+    );
+    expect(content).toContain("Its security updates stopped in August 2026, so the Linux kernel (5.10.0-46-amd64)");
+    expect(content).toContain("This puts this Dappnode and any validator keys on it at risk.");
+    expect(content).toContain(
+      "The best way to update is to reinstall Dappnode from scratch: create a full backup in System > Backup, install the latest Dappnode from the ISO (this erases the disk), and restore the backup."
+    );
+    expect(content).not.toContain("upgrade the operating system");
 
     expect(view.root.findByProps({ role: "alert" }).props.className).toContain("alert-danger");
 
