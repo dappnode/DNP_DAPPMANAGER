@@ -231,8 +231,8 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
   getHostUptime: async () => "1 week, 1 day, 5 hours, 10 minutes",
   hostOsEndOfLifeGet: async () => null,
   osUpgradeInfoGet: async () => ({
-    currentRelease: "Debian 12 (bookworm)",
-    targetRelease: "Debian 13 (trixie)",
+    currentRelease: "Debian 11 (bullseye)",
+    targetRelease: "Debian 12 (bookworm)",
     isResume: false,
     requirements: [
       {
@@ -247,7 +247,7 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
         ok: true,
         message: "Docker will be upgraded together with the system"
       },
-      { title: "New release reachable", ok: true, message: "The repositories of Debian 13 (trixie) answer" }
+      { title: "New release reachable", ok: true, message: "The repositories of Debian 12 (bookworm) answer" }
     ],
     warnings: [],
     canStart: false,

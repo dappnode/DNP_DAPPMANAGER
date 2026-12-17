@@ -97,19 +97,58 @@ describe("System > Host > OsUpgrade", () => {
     expect(render(<OsUpgrade />).toJSON()).toBe(null);
   });
 
-  it("renders nothing when there is no newer release and no upgrade ever ran", () => {
+  it("renders nothing on a supported release, where no upgrade is offered", () => {
     osUpgradeInfoGet.mockReturnValue({
-      data: { ...notReady, currentRelease: "Debian 13 (trixie)", targetRelease: undefined },
+      data: { ...notReady, currentRelease: "Debian 12 (bookworm)", targetRelease: undefined },
       revalidate: vi.fn()
     });
     expect(render(<OsUpgrade />).toJSON()).toBe(null);
   });
 
-  it("shows the wizard when a newer release exists", () => {
+  it("shows the wizard on an end-of-life release", () => {
     osUpgradeInfoGet.mockReturnValue({ data: notReady, revalidate: vi.fn() });
     render(<OsUpgrade />);
     expect(content()).toContain("OPERATING SYSTEM UPGRADE");
-    expect(content()).toContain("from Debian 11 (bullseye) to Debian 12 (bookworm)");
+    expect(content()).toContain("Debian 11 (bullseye) no longer receives security updates.");
+  });
+
+  it("shows the result of a finished upgrade for a week, then nothing", () => {
+    const upgraded = (finishedAt: string): OsUpgradeInfo => ({
+      ...notReady,
+      currentRelease: "Debian 12 (bookworm)",
+      targetRelease: undefined,
+      requirements: [],
+      status: { state: "success", step: "done", message: "Upgraded to Debian 12 (bookworm)", finishedAt }
+    });
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+    osUpgradeInfoGet.mockReturnValue({ data: upgraded(daysAgo(1)), revalidate: vi.fn() });
+    render(<OsUpgrade />);
+    expect(content()).toContain("Upgraded to Debian 12 (bookworm).");
+    act(() => renderer?.unmount());
+
+    osUpgradeInfoGet.mockReturnValue({ data: upgraded(daysAgo(8)), revalidate: vi.fn() });
+    expect(render(<OsUpgrade />).toJSON()).toBe(null);
+  });
+
+  it("keeps showing a failed upgrade even when no upgrade is offered", () => {
+    osUpgradeInfoGet.mockReturnValue({
+      data: {
+        ...notReady,
+        targetRelease: undefined,
+        requirements: [],
+        status: {
+          state: "failed",
+          step: "switching-sources",
+          to: "Debian 12 (bookworm)",
+          finishedAt: "2026-01-01T00:00:00Z",
+          message: "Could not reach the repositories of bookworm. Nothing was changed"
+        }
+      },
+      revalidate: vi.fn()
+    });
+    render(<OsUpgrade />);
+    expect(content()).toContain("The upgrade to Debian 12 (bookworm) failed.");
   });
 });
 
@@ -117,9 +156,11 @@ describe("System > Host > OsUpgradeWizard", () => {
   it("starts by explaining the upgrade and recommending a reinstall", () => {
     render(<OsUpgradeWizard info={notReady} onRefresh={vi.fn()} />);
 
-    expect(content()).toContain("from Debian 11 (bullseye) to Debian 12 (bookworm)");
+    expect(content()).toContain("Debian 11 (bullseye) no longer receives security updates.");
+    expect(content()).toContain("underneath Dappnode to Debian 12 (bookworm), without reinstalling.");
     expect(content()).toContain("Reinstalling Dappnode from scratch is the safer way to update.");
     expect(content()).toContain("It cannot be undone.");
+    expect(renderer!.root.findByProps({ role: "alert" }).props.className).toContain("alert-warning");
     expect(hasButton("Upgrade to Debian 12 (bookworm)")).toBe(false);
   });
 
@@ -234,30 +275,17 @@ describe("System > Host > OsUpgradeWizard", () => {
     expect(hasButton("Resume the upgrade to Debian 12 (bookworm)")).toBe(true);
   });
 
-  it("reports a finished upgrade and offers the next release if there is one", () => {
+  it("reports a finished upgrade without offering another on a supported release", () => {
     const upgraded: OsUpgradeInfo = {
       ...notReady,
       currentRelease: "Debian 12 (bookworm)",
-      targetRelease: "Debian 13 (trixie)",
-      status: { state: "success", step: "done", message: "Upgraded to Debian 12 (bookworm)" }
-    };
-    render(<OsUpgradeWizard info={upgraded} onRefresh={vi.fn()} />);
-
-    expect(content()).toContain("Upgraded to Debian 12 (bookworm). A newer release, Debian 13 (trixie), is available");
-    expect(content()).toContain("from Debian 12 (bookworm) to Debian 13 (trixie)");
-  });
-
-  it("reports a finished upgrade on the latest release without offering more", () => {
-    const latest: OsUpgradeInfo = {
-      ...notReady,
-      currentRelease: "Debian 13 (trixie)",
       targetRelease: undefined,
       requirements: [],
-      status: { state: "success", step: "done", message: "Upgraded to Debian 13 (trixie)" }
+      status: { state: "success", step: "done", message: "Upgraded to Debian 12 (bookworm)" }
     };
-    const view = render(<OsUpgradeWizard info={latest} onRefresh={vi.fn()} />);
+    const view = render(<OsUpgradeWizard info={upgraded} onRefresh={vi.fn()} />);
 
-    expect(content()).toContain("Upgraded to Debian 13 (trixie). This is the latest release.");
+    expect(content()).toBe("Upgraded to Debian 12 (bookworm).");
     expect(view.root.findAllByType("button")).toHaveLength(0);
   });
 });

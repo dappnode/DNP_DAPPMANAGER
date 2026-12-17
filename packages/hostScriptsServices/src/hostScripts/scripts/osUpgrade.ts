@@ -1,6 +1,6 @@
 import { OsUpgradeRequirement, OsUpgradeStatus } from "@dappnode/types";
 import { runScript } from "../runScripts.js";
-import { osReleases } from "./hostOsEndOfLife.js";
+import { getHostOsEndOfLife, osReleases } from "./hostOsEndOfLife.js";
 
 /** The upgrade only starts with a full backup downloaded this recently */
 export const OS_UPGRADE_BACKUP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -72,6 +72,20 @@ export function parseOsUpgradeStatus(output: string): OsUpgradeStatus {
 /** "bullseye" -> "Debian 11 (bullseye)" */
 export function debianReleaseName(codename: string): string {
   return osReleases.find((r) => r.os === "debian" && r.versionCodename === codename)?.name ?? codename;
+}
+
+/**
+ * Release the host can be upgraded to, as a codename. The upgrade is only offered
+ * when the current release no longer receives security updates, or to finish an
+ * upgrade that stopped half way.
+ */
+export function getOsUpgradeTarget(check: OsUpgradeCheck, now: Date = new Date()): string | undefined {
+  if (check.os !== "debian" || !check.targetCodename) return undefined;
+  if (check.resumeTarget) return check.targetCodename;
+
+  const isEndOfLife =
+    getHostOsEndOfLife({ os: check.os, versionCodename: check.currentCodename, kernel: "" }, now) !== null;
+  return isEndOfLife ? check.targetCodename : undefined;
 }
 
 /**
