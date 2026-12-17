@@ -9,7 +9,7 @@ import { startTelegramBotDaemon } from "./telegramBot/index.js";
 import { startBindDaemon } from "./bind/index.js";
 import { startInternetConnectionDaemon } from "./internetConnection/index.js";
 import { startHostRebootDaemon } from "./hostReboot/index.js";
-import { startHostOsSupportDaemon } from "./hostOsSupport/index.js";
+import { startHostOsEndOfLifeDaemon } from "./hostOsEndOfLife/index.js";
 import { startRepositoryHealthDaemon } from "./repositoryHealth/index.js";
 import { setMaxListeners } from "events"; // Import setMaxListeners
 import { startDockerNetworkConfigsDaemon } from "./dockerNetworkConfigs/index.js";
@@ -40,7 +40,7 @@ export function startDaemons(
   startInternetConnectionDaemon(signal);
   if (!params.DISABLE_HOST_SCRIPTS) {
     startHostRebootDaemon(signal);
-    startHostOsSupportDaemon(signal);
+    startHostOsEndOfLifeDaemon(signal);
   }
   startRepositoryHealthDaemon(signal);
   startDockerNetworkConfigsDaemon(signal, execution, consensus, signer, mevBoost);

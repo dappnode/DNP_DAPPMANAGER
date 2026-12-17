@@ -229,13 +229,10 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
   copyFileToDockerContainer: async () => {},
   diagnose: async () => [],
   getHostUptime: async () => "1 week, 1 day, 5 hours, 10 minutes",
-  hostOsSupportGet: async () => ({
-    status: "end-of-life",
-    os: "debian",
-    versionCodename: "bullseye",
-    kernel: "5.10.0-46-amd64",
+  hostOsEndOfLifeGet: async () => ({
     releaseName: "Debian 11 (bullseye)",
-    endOfLifeDate: "2026-08-31"
+    endOfLifeDate: "2026-08-31",
+    kernel: "5.10.0-46-amd64"
   }),
   ipfsTest: async () => {},
   ipPublicGet: async () => ({

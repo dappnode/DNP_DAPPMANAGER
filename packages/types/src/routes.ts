@@ -3,7 +3,7 @@ import {
   VpnDeviceCredentials,
   VpnDevice,
   HostDiagnoseItem,
-  HostOsSupport,
+  HostOsEndOfLife,
   EthicalMetricsConfig,
   CoreUpdateData,
   DirectoryItem,
@@ -428,9 +428,9 @@ export interface Routes {
   getHostUptime: () => Promise<string>;
 
   /**
-   * Returns whether the host OS release still receives free security updates
+   * Returns the host OS release if it no longer receives security updates, null otherwise
    */
-  hostOsSupportGet: () => Promise<HostOsSupport>;
+  hostOsEndOfLifeGet: () => Promise<HostOsEndOfLife | null>;
 
   /** HTTPs Portal: add the PWA mapping */
   httpsPortalPwaMappingAdd(): Promise<void>;
@@ -1046,7 +1046,7 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   notificationsSendSubTest: {},
   getUserActionLogs: {},
   getHostUptime: {},
-  hostOsSupportGet: {},
+  hostOsEndOfLifeGet: {},
   httpsPortalPwaMappingAdd: { log: true },
   httpsPortalMappingAdd: { log: true },
   httpsPortalMappingRemove: { log: true },
