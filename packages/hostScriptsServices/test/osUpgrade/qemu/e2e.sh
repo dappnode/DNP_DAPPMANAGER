@@ -220,8 +220,24 @@ setup_dappnode_iso() {
     curl -fsSL --retry 3 -o dappnode.iso "$DAPPNODE_ISO_URL"
     qemu-img create -q -f qcow2 disk.qcow2 40G
 
-    # The unattended ISO starts by itself and wipes the only disk. When it finishes it
-    # asks for a reboot, which ends this QEMU because of -no-reboot
+    # The ISO can no longer be installed as it is: it asks for the kernel headers of the
+    # kernel it shipped with and for the Debian 11 security repository, and neither is
+    # complete anymore. Those two install-time settings are overridden by appending a
+    # preseed file to its installer, which is then started directly. Everything else,
+    # including the Dappnode files on the ISO, is used untouched
+    log "Preparing the installer"
+    mkdir -p iso-files preseed-override
+    bsdtar -xf dappnode.iso -C iso-files install.amd/vmlinuz install.amd/initrd.gz
+    zcat iso-files/install.amd/initrd.gz | cpio -i --quiet --to-stdout preseed.cfg >preseed.orig
+    grep -q '^d-i pkgsel/include' preseed.orig
+    # shellcheck disable=SC2016
+    sed -e 's/ linux-headers-\$(uname -r)//' preseed.orig >preseed-override/preseed.cfg
+    echo "d-i apt-setup/services-select multiselect" >>preseed-override/preseed.cfg
+    (cd preseed-override && echo preseed.cfg | cpio -o -H newc --quiet | gzip) >preseed-override.cpio.gz
+    cat iso-files/install.amd/initrd.gz preseed-override.cpio.gz >initrd-e2e.gz
+
+    # The unattended installer wipes the only disk. When it finishes it asks for a reboot,
+    # which ends this QEMU because of -no-reboot
     log "Installing the Dappnode ISO"
     qemu-system-x86_64 \
         "${acceleration[@]}" \
@@ -231,23 +247,33 @@ setup_dappnode_iso() {
         -monitor "unix:${WORK_DIR}/installer-monitor.sock,server=on,wait=off" \
         -drive "file=${WORK_DIR}/disk.qcow2,format=qcow2,if=virtio" \
         -cdrom "${WORK_DIR}/dappnode.iso" \
-        -boot d \
+        -kernel iso-files/install.amd/vmlinuz \
+        -initrd initrd-e2e.gz \
+        -append "vga=788 FRONTEND_BACKGROUND=dark --- quiet" \
         -nic "user,model=virtio-net-pci" \
         -no-reboot &
     installer_pid=$!
-    local started=$SECONDS next_shot=60 minutes
+    local started=$SECONDS next_shot=60 minutes shot last_sum="" same=0 sum
     deadline=$((SECONDS + INSTALL_TIMEOUT_SECONDS))
     while kill -0 "$installer_pid" 2>/dev/null; do
-        if [ "$SECONDS" -ge "$deadline" ]; then
-            screenshot "${WORK_DIR}/installer-monitor.sock" installer-timeout
+        if [ "$SECONDS" -ge "$deadline" ] || [ "$same" -ge 3 ]; then
+            # The installer keeps its log on the fourth console
+            printf 'sendkey alt-f4\n' | socat - "UNIX-CONNECT:${WORK_DIR}/installer-monitor.sock" >/dev/null 2>&1 || true
+            sleep 3
+            screenshot "${WORK_DIR}/installer-monitor.sock" installer-log
             kill "$installer_pid" 2>/dev/null || true
-            echo "The installer did not finish in ${INSTALL_TIMEOUT_SECONDS} seconds, see installer-timeout.png"
+            echo "The installer stopped making progress, see the installer-*.png pictures"
             exit 1
         fi
-        # Pictures along the way show where a stuck installer stopped
+        # Pictures along the way show where a stuck installer stopped. The same picture
+        # three times in a row means it is waiting on an error
         if [ $((SECONDS - started)) -ge "$next_shot" ]; then
             minutes=$(((SECONDS - started) / 60))
-            screenshot "${WORK_DIR}/installer-monitor.sock" "installer-$(printf '%02d' "$minutes")min"
+            shot="installer-$(printf '%02d' "$minutes")min"
+            screenshot "${WORK_DIR}/installer-monitor.sock" "$shot"
+            sum=$(md5sum "${OUTPUT_DIR}/${shot}.png" 2>/dev/null | cut -d' ' -f1)
+            if [ -n "$sum" ] && [ "$sum" = "$last_sum" ]; then same=$((same + 1)); else same=0; fi
+            last_sum=$sum
             next_shot=$((next_shot + 180))
         fi
         sleep 10
@@ -269,6 +295,15 @@ setup_dappnode_iso() {
     password_guest "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >>~/.ssh/authorized_keys" <id_ed25519.pub
     guest "sudo -S -p '' sh -c 'echo \"dappnode ALL=(ALL) NOPASSWD:ALL\" >/etc/sudoers.d/e2e'" <<<"$DAPPNODE_ISO_PASSWORD"
     expect "installed from the ISO on Debian 11" "$(guest_codename)" bullseye
+    # Real installs have the security and updates repositories, left out above only to
+    # get through the installer
+    guest "sudo bash -s" <<'GUEST'
+set -euo pipefail
+grep -q 'bullseye-security' /etc/apt/sources.list || {
+    echo "deb http://security.debian.org/debian-security bullseye-security main contrib non-free"
+    echo "deb http://deb.debian.org/debian/ bullseye-updates main contrib non-free"
+} >>/etc/apt/sources.list
+GUEST
 
     # The first boot loads the Dappnode packages and then runs a self-test on the screen
     # that waits for a key. The test is skipped: reboot once the packages are loaded
