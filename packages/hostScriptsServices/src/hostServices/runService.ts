@@ -8,7 +8,8 @@ import { copyHostService } from "./copyHostService.js";
 /**
  * Service runners. Helps ensure no typos
  */
-export type ServiceName = "update-upgrade-host.service" | "recreate-dappnode.service" | "docker-upgrade.service";
+export type ServiceName =
+  "update-upgrade-host.service" | "recreate-dappnode.service" | "docker-upgrade.service" | "os-upgrade.service";
 
 /**
  * Run a service for the hostService folder

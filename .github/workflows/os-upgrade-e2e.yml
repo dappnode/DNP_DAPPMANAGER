@@ -1,0 +1,68 @@
+# Tests the in-place Debian upgrade of the host (hostScripts/os_upgrade.sh).
+#
+# scenarios: runs the script for real in disposable Debian 11 roots, including the
+#   failure and resume paths. No systemd, kernel or reboot.
+# qemu: boots a real Debian 11 machine in QEMU and upgrades it 11 -> 12 -> 13 through
+#   the systemd service, checking it reboots by itself into the new release.
+#
+# Pull requests run on GitHub-hosted runners, which offer KVM. A manual run can
+# target another runner label, for example a self-hosted one with /dev/kvm.
+name: OS upgrade end-to-end
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label for the QEMU test"
+        required: true
+        default: "ubuntu-latest"
+  pull_request:
+    paths:
+      - "packages/hostScriptsServices/hostScripts/os_upgrade.sh"
+      - "packages/hostScriptsServices/hostServices/os-upgrade.service"
+      - "packages/hostScriptsServices/test/osUpgrade/**"
+      - ".github/workflows/os-upgrade-e2e.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-upgrade-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scenarios:
+    name: Upgrade scenarios in Debian 11 roots
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the scenarios
+        run: bash packages/hostScriptsServices/test/osUpgrade/run.sh
+
+  qemu:
+    name: Upgrade a Debian 11 machine in QEMU
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+
+      # GitHub-hosted runners have /dev/kvm but do not let the runner user open it
+      - name: Allow access to KVM
+        run: |
+          if [ -e /dev/kvm ] && ! { [ -r /dev/kvm ] && [ -w /dev/kvm ]; }; then
+            sudo -n chmod a+rw /dev/kvm || echo "::warning::Could not open /dev/kvm, the test will be slow"
+          fi
+          [ -e /dev/kvm ] || echo "::warning::/dev/kvm is missing, the test will be slow"
+
+      - name: Upgrade Debian 11 to 12 and to 13
+        run: bash packages/hostScriptsServices/test/osUpgrade/qemu/run.sh
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-upgrade-e2e-logs
+          path: test-output/os-upgrade-e2e/
+          if-no-files-found: ignore
+          retention-days: 7

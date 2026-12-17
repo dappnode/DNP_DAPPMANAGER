@@ -79,6 +79,7 @@ export const mainDbExcludedKeys: Record<string, string> = {
   "is-dappnode-aws": "detected once on the running machine",
   "imported-installation-staticIp": "describes the host installation",
   "full-backup-restore-held-stopped": "state of a restore on this node",
+  "full-backup-last-downloaded-at": "when a backup was downloaded from this node",
   "fullnode-domain-target": "legacy, unused",
   "ethical-metrics-mail": "legacy, migrated into notifications",
   "ethical-metrics-status": "legacy, migrated into notifications"

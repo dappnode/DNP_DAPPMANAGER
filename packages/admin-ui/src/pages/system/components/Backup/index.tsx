@@ -505,28 +505,36 @@ function CreateBackupForm({
   );
 }
 
-export function FullBackup() {
+/**
+ * Creates a full backup and lists the ones still to download. Also used as a
+ * step of the operating system upgrade
+ */
+export function FullBackupCreate() {
   const infoRes = useApi.fullBackupInfo();
   const pendingRes = useApi.fullBackupPendingGet();
   const coreUpdateAvailable = useSelector(getCoreUpdateAvailable);
 
   return (
     <>
+      <PendingBackups pending={pendingRes.data ?? []} onDiscarded={pendingRes.revalidate} />
+      {pendingRes.error && <ErrorView error={pendingRes.error} hideIcon red />}
+      {renderResponse(infoRes, ["Checking installed packages"], (info) => (
+        <>
+          <UpdateFirstNotice coreUpdateAvailable={coreUpdateAvailable} />
+          <CoverageSummary packages={info.packages} />
+          <CreateBackupForm info={info} coreUpdateAvailable={coreUpdateAvailable} onFinished={pendingRes.revalidate} />
+        </>
+      ))}
+    </>
+  );
+}
+
+export function FullBackup() {
+  return (
+    <>
       <SubTitle>Full backup</SubTitle>
       <Card spacing>
-        <PendingBackups pending={pendingRes.data ?? []} onDiscarded={pendingRes.revalidate} />
-        {pendingRes.error && <ErrorView error={pendingRes.error} hideIcon red />}
-        {renderResponse(infoRes, ["Checking installed packages"], (info) => (
-          <>
-            <UpdateFirstNotice coreUpdateAvailable={coreUpdateAvailable} />
-            <CoverageSummary packages={info.packages} />
-            <CreateBackupForm
-              info={info}
-              coreUpdateAvailable={coreUpdateAvailable}
-              onFinished={pendingRes.revalidate}
-            />
-          </>
-        ))}
+        <FullBackupCreate />
       </Card>
 
       <SubTitle>Restore</SubTitle>

@@ -13,6 +13,7 @@ const TELEGRAM_CHANNEL_ID = "telegram-channel-id";
 const DISK_USAGE_THRESHOLD = "disk-usage-threshold";
 const DAPPNODE_WEB_NAME = "dappnode-web-name";
 const IS_DAPPNODE_AWS = "is-dappnode-aws";
+const FULL_BACKUP_LAST_DOWNLOADED_AT = "full-backup-last-downloaded-at";
 
 export const serverName = interceptGlobalEnvOnSet(
   dbMain.staticKey<string>(SERVER_NAME, ""),
@@ -61,3 +62,8 @@ export const diskUsageThreshold = dbCache.indexedByKey<boolean, string>({
 // DAppNode Name appears on the UI
 
 export const dappnodeWebName = dbMain.staticKey<string>(DAPPNODE_WEB_NAME, "");
+
+// Full backup
+
+/** Unix ms of the last time a full backup file was sent completely to the admin, null if never */
+export const fullBackupLastDownloadedAt = dbMain.staticKey<number | null>(FULL_BACKUP_LAST_DOWNLOADED_AT, null);

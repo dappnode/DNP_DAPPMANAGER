@@ -27,6 +27,7 @@ export { getCoreVersion } from "./getCoreVersion.js";
 export { getUserActionLogs } from "./getUserActionLogs.js";
 export { getHostUptime } from "./getHostUptime.js";
 export { hostOsEndOfLifeGet } from "./hostOsEndOfLifeGet.js";
+export { osUpgradeInfoGet, osUpgradeStart } from "./osUpgrade.js";
 export { pwaUrlGet, pwaRequirementsGet } from "./pwaRequirementsGet.js";
 export { keystoresGetByNetwork } from "./keystoresGet.js";
 export { validatorsFilterActiveByNetwork, validatorsDataByNetwork } from "./validatorsFilterActive.js";

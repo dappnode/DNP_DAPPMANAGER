@@ -65,3 +65,6 @@ docker-compose-tmp.yml
 # yarn berry
 .yarn/install-state.gz
 .yarn/releases
+
+# Logs of the OS upgrade end-to-end test
+test-output

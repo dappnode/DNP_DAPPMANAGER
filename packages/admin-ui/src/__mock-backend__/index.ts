@@ -230,6 +230,30 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
   diagnose: async () => [],
   getHostUptime: async () => "1 week, 1 day, 5 hours, 10 minutes",
   hostOsEndOfLifeGet: async () => null,
+  osUpgradeInfoGet: async () => ({
+    currentRelease: "Debian 12 (bookworm)",
+    targetRelease: "Debian 13 (trixie)",
+    isResume: false,
+    requirements: [
+      {
+        title: "Full backup downloaded",
+        ok: false,
+        message: "Create and download a full backup first. It is your way back if the upgrade fails"
+      },
+      { title: "Free disk space", ok: true, message: "48.4 GB free" },
+      { title: "Package manager healthy", ok: true, message: "No broken or held packages" },
+      {
+        title: "Docker installed through apt",
+        ok: true,
+        message: "Docker will be upgraded together with the system"
+      },
+      { title: "New release reachable", ok: true, message: "The repositories of Debian 13 (trixie) answer" }
+    ],
+    warnings: [],
+    canStart: false,
+    status: { state: "none" }
+  }),
+  osUpgradeStart: async () => {},
   ipfsTest: async () => {},
   ipPublicGet: async () => ({
     publicIp: "85.84.83.82"

@@ -1,0 +1,22 @@
+.os-upgrade {
+  .horizontal-stepper {
+    margin-bottom: 16px;
+  }
+
+  .os-upgrade-requirements {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 12px 0;
+  }
+
+  .os-upgrade-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .os-upgrade-step {
+    margin: 8px 0 12px;
+  }
+}

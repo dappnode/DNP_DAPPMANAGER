@@ -16,6 +16,11 @@ export function getPendingBackupDir(): string {
 }
 
 const BACKUP_FILE = /^[A-Za-z0-9._-]+\.dnbackup$/;
+
+/** Whether the path is a full backup file, as named by createFullBackup */
+export function isFullBackupFile(filePath: string): boolean {
+  return BACKUP_FILE.test(path.basename(filePath));
+}
 const infoPath = (dir: string, fileName: string): string => path.join(dir, `${fileName}.json`);
 
 /** Copy a backup into `dir`, complete and flushed to disk, or throw leaving nothing behind */
