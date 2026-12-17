@@ -37,6 +37,9 @@ UPGRADE_TIMEOUT_SECONDS=${E2E_UPGRADE_TIMEOUT_SECONDS:-2400}
 
 GUEST_SCRIPT=/usr/src/dappnode/DNCORE/scripts/host/os_upgrade.sh
 GUEST_LOG=/usr/src/dappnode/logs/os_upgrade.log
+GUEST_STATUS=/usr/src/dappnode/logs/os_upgrade.status
+# Copy of the upgrade files that nothing in the guest touches
+GUEST_KEEP_DIR=/var/lib/os-upgrade-e2e
 
 pass=0
 fail=0
@@ -347,33 +350,51 @@ esac
 
 # A container of our own that must come back after every reboot
 guest "sudo docker run -d --restart unless-stopped --name canary alpine:3.18.2 sleep infinity" >/dev/null
-guest "sudo mkdir -p /usr/src/dappnode/DNCORE/scripts/host /usr/src/dappnode/logs"
+guest "sudo mkdir -p /usr/src/dappnode/logs ${GUEST_KEEP_DIR}"
 
 to_guest "${HOST_SCRIPTS_DIR}/os_upgrade.sh" /tmp/os_upgrade.sh
 to_guest "${HOST_SERVICES_DIR}/os-upgrade.service" /tmp/os-upgrade.service
-guest "sudo install -m 0755 /tmp/os_upgrade.sh ${GUEST_SCRIPT} && sudo install -m 0644 /tmp/os-upgrade.service /etc/systemd/system/os-upgrade.service && sudo systemctl daemon-reload"
+guest "sudo install -m 0755 /tmp/os_upgrade.sh ${GUEST_KEEP_DIR}/os_upgrade.sh && sudo install -m 0644 /tmp/os-upgrade.service ${GUEST_KEEP_DIR}/os-upgrade.service"
+
+# Shell commands that put the script and its service where the dappmanager would.
+# Repeated before every use: the dappmanager of an old ISO does not know these files, and
+# removes the host scripts it does not know every time it starts
+INSTALL_UPGRADE_FILES="sudo install -D -m 0755 ${GUEST_KEEP_DIR}/os_upgrade.sh ${GUEST_SCRIPT} && sudo install -m 0644 ${GUEST_KEEP_DIR}/os-upgrade.service /etc/systemd/system/os-upgrade.service && sudo systemctl daemon-reload"
+
+upgrade_script() { # option of os_upgrade.sh
+    guest "${INSTALL_UPGRADE_FILES} && sudo bash ${GUEST_SCRIPT} $1"
+}
+
 expect "canary container running before the upgrade" "$(guest "sudo docker inspect -f '{{.State.Running}}' canary")" true
 
 #######################
 ####### UPGRADE #######
 #######################
 
+# Names of the installed Docker packages, in one line
+docker_packages() {
+    guest "dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' 'docker*' 'containerd*' 2>/dev/null | awk '\$1 == \"ii\" {print \$2}' | sort | tr '\n' ' ' | sed 's/ *\$//'"
+}
+
 # from, to, expected kernel prefix, next target after it
 upgrade_once() {
     local from="$1" to="$2" kernel_prefix="$3" next="$4"
-    local boot_id status state deadline new_boot_id=""
+    local boot_id status state deadline new_boot_id="" docker_packages_before
 
     log "Upgrading ${from} to ${to}"
-    expect "${from}: check offers ${to}" "$(guest "sudo bash ${GUEST_SCRIPT} --check" | field targetCodename)" "$to"
+    expect "${from}: check offers ${to}" "$(upgrade_script --check | field targetCodename)" "$to"
     boot_id=$(guest "cat /proc/sys/kernel/random/boot_id")
+    docker_packages_before=$(docker_packages)
+    echo "      docker packages: ${docker_packages_before}"
     # Exactly how the dappmanager starts it
-    guest "sudo systemctl start --no-block os-upgrade.service"
+    guest "${INSTALL_UPGRADE_FILES} && sudo systemctl start --no-block os-upgrade.service"
 
     # The machine must reboot by itself. A failed upgrade does not reboot: stop waiting
     deadline=$((SECONDS + UPGRADE_TIMEOUT_SECONDS))
     while [ "$SECONDS" -lt "$deadline" ]; do
         sleep 20
-        status=$(guest "sudo bash ${GUEST_SCRIPT} --status" 2>/dev/null) || continue
+        # Read from the file: after the reboot the script may not be in its place
+        status=$(guest "sudo cat ${GUEST_STATUS}" 2>/dev/null) || continue
         state=$(echo "$status" | field state)
         if [ "$state" = "failed" ]; then
             echo "The upgrade failed: $status"
@@ -385,7 +406,7 @@ upgrade_once() {
     done
 
     expect "${from} -> ${to}: the machine rebooted by itself" "$([ -n "$new_boot_id" ] && [ "$new_boot_id" != "$boot_id" ] && echo yes || echo no)" yes
-    status=$(guest "sudo bash ${GUEST_SCRIPT} --status" || true)
+    status=$(upgrade_script --status || true)
     echo "      status: $status"
     expect "${from} -> ${to}: status" "$(echo "$status" | field state)" success
     expect "${from} -> ${to}: release" "$(guest_codename)" "$to"
@@ -407,7 +428,9 @@ upgrade_once() {
         guest "sudo docker ps --format '{{.Names}} {{.Status}}'" | sed 's/^/      /'
     fi
     expect "${from} -> ${to}: the upgrade service did not fail" "$(guest 'systemctl is-failed os-upgrade.service' || true)" inactive
-    expect "${to}: next release offered" "$(guest "sudo bash ${GUEST_SCRIPT} --check" | field targetCodename)" "$next"
+    expect "${to}: next release offered" "$(upgrade_script --check | field targetCodename)" "$next"
+    # New ones may come with the release, none may go
+    expect "${from} -> ${to}: no docker package was removed" "$(LC_ALL=C comm -23 <(tr ' ' '\n' <<<"$docker_packages_before" | LC_ALL=C sort) <(docker_packages | tr ' ' '\n' | LC_ALL=C sort) | tr '\n' ' ')" ""
     guest "uname -r; sudo docker version --format '{{.Server.Version}}'" | sed 's/^/      /'
     collect_logs
     cp "${OUTPUT_DIR}/os_upgrade.log" "${OUTPUT_DIR}/os_upgrade-${from}-to-${to}.log" 2>/dev/null || true

@@ -39,11 +39,13 @@ prepare_host() {
     curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(codename) stable" >/etc/apt/sources.list.d/docker.list
     apt-get update -qq >/dev/null
-    apt-get install -y -qq docker-ce-cli >/dev/null 2>&1
-    type docker >/dev/null 2>&1 || {
-        echo "Could not prepare the test host: docker-ce-cli did not install"
+    apt-get install -y -qq docker-compose-plugin >/dev/null 2>&1
+    dpkg-query -W docker-compose-plugin >/dev/null 2>&1 || {
+        echo "Could not prepare the test host: docker-compose-plugin did not install"
         exit 3
     }
+    # Like on old installs, where apt considers the compose plugin no longer needed
+    apt-mark auto docker-compose-plugin >/dev/null
     # Old installs: firmware in non-free, and the install media still listed
     sed -i -E 's/^(deb .*) main$/\1 main contrib non-free/' /etc/apt/sources.list
     echo "deb cdrom:[Debian GNU/Linux _Install_]/ $(codename) main" >>/etc/apt/sources.list
@@ -79,7 +81,7 @@ upgrade-twice)
     expect "11 -> 12: resume marker removed" "$([ -e $TARGET_FILE ] && echo present || echo absent)" absent
     expect "11 -> 12: no bullseye left in sources" "$(grep -rc bullseye /etc/apt/sources.list /etc/apt/sources.list.d | awk -F: '{s+=$2} END {print s}')" 0
     expect "11 -> 12: docker repository switched" "$(grep -c 'debian bookworm stable' /etc/apt/sources.list.d/docker.list)" 1
-    expect "11 -> 12: docker package from the new release" "$(dpkg-query -W -f='${Version}' docker-ce-cli | grep -c bookworm)" 1
+    expect "11 -> 12: docker package kept and from the new release" "$(dpkg-query -W -f='${Version}' docker-compose-plugin | grep -c bookworm)" 1
     expect "11 -> 12: firmware component added" "$(grep -cE '^deb .*debian\.org.* non-free non-free-firmware' /etc/apt/sources.list)" 3
     expect "11 -> 12: install media disabled" "$(grep -c '^# deb cdrom:' /etc/apt/sources.list)" 1
     expect "11 -> 12: packages fully installed" "$(dpkg --audit | wc -l)" 0
@@ -94,6 +96,7 @@ upgrade-twice)
     status=$(bash $SCRIPT --status)
     expect "12 -> 13: status state" "$(echo "$status" | field state)" success
     expect "12 -> 13: status from" "$(echo "$status" | field from)" bookworm
+    expect "12 -> 13: docker package kept and from the new release" "$(dpkg-query -W -f='${Version}' docker-compose-plugin | grep -c trixie)" 1
     expect "12 -> 13: docker repository switched" "$(grep -c 'debian trixie stable' /etc/apt/sources.list.d/docker.list)" 1
     expect "12 -> 13: firmware component not duplicated" "$(grep -c 'non-free-firmware non-free-firmware' /etc/apt/sources.list)" 0
     expect "12 -> 13: packages fully installed" "$(dpkg --audit | wc -l)" 0
