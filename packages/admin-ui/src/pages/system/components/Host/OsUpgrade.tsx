@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Alert } from "react-bootstrap";
 import { api, useApi } from "api";
 import { OsUpgradeInfo, OsUpgradeRequirement } from "@dappnode/types";
@@ -60,6 +60,19 @@ export function OsUpgradeWizard({ info, onRefresh }: { info: OsUpgradeInfo; onRe
   // An interrupted upgrade goes straight to the last step: there is nothing to prepare
   const [step, setStep] = useState(info.isResume ? 2 : 0);
   const { status, targetRelease } = info;
+
+  // Offers to start as soon as the last requirement passes while the user is past the
+  // first step, typically when the backup download is noticed. Not on arrival: a backup
+  // downloaded earlier must not open a popup just for visiting the page
+  const wasReady = useRef(info.canStart);
+  useEffect(() => {
+    const becameReady = info.canStart && !wasReady.current;
+    wasReady.current = info.canStart;
+    if (becameReady && step > 0 && !info.isResume) {
+      setStep(2);
+      startUpgrade(info, onRefresh, true);
+    }
+  }, [info.canStart]);
 
   if (status.state === "running") {
     return (
@@ -162,11 +175,22 @@ function hasBackup(info: OsUpgradeInfo): boolean {
   return info.requirements.some((requirement) => requirement.title === backupRequirementTitle && requirement.ok);
 }
 
-async function startUpgrade(info: OsUpgradeInfo, onRefresh: () => void): Promise<void> {
+const upgradeWarning =
+  "Your packages will stop for a while and the Dappnode will reboot by itself. This cannot be undone. Do not power off the Dappnode until it is back.";
+
+/**
+ * Asks for confirmation and starts the upgrade.
+ * @param justBecameReady the popup opened by itself because the last requirement passed
+ */
+async function startUpgrade(info: OsUpgradeInfo, onRefresh: () => void, justBecameReady = false): Promise<void> {
   await confirmPromise({
-    title: `Upgrading to ${info.targetRelease}`,
-    text: "Your packages will stop for a while and the Dappnode will reboot by itself. This cannot be undone. Do not power off the Dappnode until it is back.",
-    label: info.isResume ? "Resume upgrade" : "Upgrade",
+    title: justBecameReady
+      ? `Everything is ready to upgrade to ${info.targetRelease}`
+      : `Upgrading to ${info.targetRelease}`,
+    text: justBecameReady
+      ? `The full backup has been downloaded and every check passes. ${upgradeWarning}`
+      : upgradeWarning,
+    label: info.isResume ? "Resume upgrade" : justBecameReady ? "Upgrade now" : "Upgrade",
     variant: "danger"
   });
 

@@ -10,13 +10,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { OsUpgradeInfo } from "@dappnode/types";
 import { OsUpgrade, OsUpgradeWizard } from "../../../pages/system/components/Host/OsUpgrade";
 
-const { osUpgradeInfoGet, osUpgradeStart } = vi.hoisted(() => ({
+const { osUpgradeInfoGet, osUpgradeStart, confirmPromise } = vi.hoisted(() => ({
   osUpgradeInfoGet: vi.fn(),
-  osUpgradeStart: vi.fn(async () => {})
+  osUpgradeStart: vi.fn(async () => {}),
+  // Resolves like a user who confirms the popup
+  confirmPromise: vi.fn(async (_props: { title: string; text: string; label: string }) => {})
 }));
 vi.mock("api", () => ({ useApi: { osUpgradeInfoGet }, api: { osUpgradeStart } }));
 vi.mock("pages/system/components/Backup", () => ({ FullBackupCreate: () => <p>Full backup form</p> }));
-vi.mock("components/ConfirmDialog", () => ({ confirmPromise: vi.fn(async () => {}) }));
+vi.mock("components/ConfirmDialog", () => ({ confirmPromise }));
 vi.mock("components/toast/Toast", () => ({ withToastNoThrow: async (fn: () => Promise<void>) => await fn() }));
 
 const backupMissing = {
@@ -89,6 +91,7 @@ afterEach(() => {
   renderer = undefined;
   osUpgradeInfoGet.mockReset();
   osUpgradeStart.mockClear();
+  confirmPromise.mockClear();
 });
 
 describe("System > Host > OsUpgrade", () => {
@@ -197,6 +200,60 @@ describe("System > Host > OsUpgradeWizard", () => {
 
     expect(osUpgradeStart).toHaveBeenCalledTimes(1);
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a popup by itself when the last requirement passes on the backup step", async () => {
+    // A user who does not answer the popup
+    confirmPromise.mockImplementationOnce(() => new Promise<void>(() => {}));
+    const onRefresh = vi.fn();
+    render(<OsUpgradeWizard info={notReady} onRefresh={onRefresh} />);
+    await click("Continue");
+    expect(confirmPromise).not.toHaveBeenCalled();
+
+    // The backup download is noticed
+    await act(async () => {
+      renderer!.update(<OsUpgradeWizard info={ready} onRefresh={onRefresh} />);
+    });
+
+    expect(confirmPromise).toHaveBeenCalledTimes(1);
+    const popup = confirmPromise.mock.calls[0][0];
+    expect(popup.title).toBe("Everything is ready to upgrade to Debian 12 (bookworm)");
+    expect(popup.text).toContain("The full backup has been downloaded and every check passes.");
+    expect(popup.text).toContain("This cannot be undone.");
+    expect(popup.label).toBe("Upgrade now");
+    // Nothing starts until the user confirms, and the wizard waits on the last step
+    expect(osUpgradeStart).not.toHaveBeenCalled();
+    expect(hasButton("Upgrade to Debian 12 (bookworm)")).toBe(true);
+  });
+
+  it("starts the upgrade when that popup is confirmed", async () => {
+    const onRefresh = vi.fn();
+    render(<OsUpgradeWizard info={notReady} onRefresh={onRefresh} />);
+    await click("Continue");
+    await act(async () => {
+      renderer!.update(<OsUpgradeWizard info={ready} onRefresh={onRefresh} />);
+    });
+
+    expect(osUpgradeStart).toHaveBeenCalledTimes(1);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not open the popup when everything was already ready on arrival", async () => {
+    render(<OsUpgradeWizard info={ready} onRefresh={vi.fn()} />);
+    await click("Continue");
+
+    expect(confirmPromise).not.toHaveBeenCalled();
+    expect(osUpgradeStart).not.toHaveBeenCalled();
+  });
+
+  it("does not open the popup while the user is still on the first step", async () => {
+    render(<OsUpgradeWizard info={notReady} onRefresh={vi.fn()} />);
+    await act(async () => {
+      renderer!.update(<OsUpgradeWizard info={ready} onRefresh={vi.fn()} />);
+    });
+
+    expect(confirmPromise).not.toHaveBeenCalled();
+    expect(content()).toContain("Reinstalling Dappnode from scratch is the safer way to update.");
   });
 
   it("disables the upgrade button while a requirement is missing", async () => {
