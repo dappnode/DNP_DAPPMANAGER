@@ -19,12 +19,16 @@ export function HostOsEndOfLifeBanner() {
   return (
     <Alert variant="danger" className="mt-4">
       <Alert.Heading>{endOfLife.releaseName} no longer receives security updates</Alert.Heading>
+      <div className="mb-2">
+        Your Dappnode is based on {endOfLife.releaseName}, the Linux operating system that runs underneath it. Its
+        security updates stopped in {endOfLife.endOfLifeMonth}, so the Linux kernel ({endOfLife.kernel}) and system
+        packages no longer get fixes for new vulnerabilities. This puts this Dappnode and any validator keys on it at
+        risk.
+      </div>
       <div>
-        Its security updates stopped in {endOfLife.endOfLifeMonth}. The Linux kernel ({endOfLife.kernel}) and system
-        packages no longer get fixes for new vulnerabilities, which puts this Dappnode and any validator keys on it at
-        risk. To stay protected, upgrade the operating system to a supported release or reinstall Dappnode from the
-        latest ISO. Reinstalling erases the disk, so first create a full backup in{" "}
-        <Link to={systemBackupPath}>System &gt; Backup</Link>, which can be restored on the new install.{" "}
+        The best way to update is to reinstall Dappnode from scratch: create a full backup in{" "}
+        <Link to={systemBackupPath}>System &gt; Backup</Link>, install the latest Dappnode from the ISO (this erases the
+        disk), and restore the backup.{" "}
         <a href={docsUrl.install} {...externalUrlProps}>
           Installation guide
         </a>
