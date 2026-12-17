@@ -3,6 +3,7 @@ import {
   VpnDeviceCredentials,
   VpnDevice,
   HostDiagnoseItem,
+  HostOsSupport,
   EthicalMetricsConfig,
   CoreUpdateData,
   DirectoryItem,
@@ -425,6 +426,11 @@ export interface Routes {
    * Use the command "uptime --pretty"
    */
   getHostUptime: () => Promise<string>;
+
+  /**
+   * Returns whether the host OS release still receives free security updates
+   */
+  hostOsSupportGet: () => Promise<HostOsSupport>;
 
   /** HTTPs Portal: add the PWA mapping */
   httpsPortalPwaMappingAdd(): Promise<void>;
@@ -1040,6 +1046,7 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   notificationsSendSubTest: {},
   getUserActionLogs: {},
   getHostUptime: {},
+  hostOsSupportGet: {},
   httpsPortalPwaMappingAdd: { log: true },
   httpsPortalMappingAdd: { log: true },
   httpsPortalMappingRemove: { log: true },

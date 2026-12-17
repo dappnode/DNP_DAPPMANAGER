@@ -838,6 +838,25 @@ export interface HostInfoScript {
   kernel: string;
 }
 
+/**
+ * Whether the host OS release still receives free security updates, kernel included
+ * - `supported`: known release that still receives them
+ * - `end-of-life`: known release that no longer receives them
+ * - `unknown`: release missing from the dappmanager list, so nothing can be said
+ */
+export type HostOsSupportStatus = "supported" | "end-of-life" | "unknown";
+
+export interface HostOsSupport {
+  status: HostOsSupportStatus;
+  os: string;
+  versionCodename: string;
+  kernel: string;
+  /** Display name of the release, e.g. "Debian 11 (bullseye)". Only set for known releases */
+  releaseName?: string;
+  /** Last day (YYYY-MM-DD, UTC) with free security updates. Only set for known releases */
+  endOfLifeDate?: string;
+}
+
 export interface AvahiDaemonStatus {
   isAvahiRunning: boolean;
   isAvahiEnabled: boolean;
