@@ -74,8 +74,10 @@ password_guest() {
 
 # The installer and the first boot only talk to the screen: keep a picture of it
 screenshot() { # monitor socket, name
-    printf 'screendump -f png %s\n' "${OUTPUT_DIR}/$2.png" | socat - "UNIX-CONNECT:$1" >/dev/null 2>&1 || true
+    # The monitor wants the file name before the format
+    printf 'screendump %s -f png\n' "${OUTPUT_DIR}/$2.png" | socat - "UNIX-CONNECT:$1" >>"${OUTPUT_DIR}/monitor.log" 2>&1 || true
     sleep 2
+    [ -s "${OUTPUT_DIR}/$2.png" ] || echo "[WARN] Could not take the screenshot $2"
 }
 
 wait_for_guest() { # timeout seconds, command
@@ -233,6 +235,7 @@ setup_dappnode_iso() {
         -nic "user,model=virtio-net-pci" \
         -no-reboot &
     installer_pid=$!
+    local started=$SECONDS next_shot=60 minutes
     deadline=$((SECONDS + INSTALL_TIMEOUT_SECONDS))
     while kill -0 "$installer_pid" 2>/dev/null; do
         if [ "$SECONDS" -ge "$deadline" ]; then
@@ -241,8 +244,12 @@ setup_dappnode_iso() {
             echo "The installer did not finish in ${INSTALL_TIMEOUT_SECONDS} seconds, see installer-timeout.png"
             exit 1
         fi
-        # A picture every five minutes shows where a stuck installer stopped
-        [ $((SECONDS % 300)) -lt 10 ] && screenshot "${WORK_DIR}/installer-monitor.sock" installer-progress
+        # Pictures along the way show where a stuck installer stopped
+        if [ $((SECONDS - started)) -ge "$next_shot" ]; then
+            minutes=$(((SECONDS - started) / 60))
+            screenshot "${WORK_DIR}/installer-monitor.sock" "installer-$(printf '%02d' "$minutes")min"
+            next_shot=$((next_shot + 180))
+        fi
         sleep 10
     done
     log "The installer finished"
