@@ -13,6 +13,7 @@ import {
   HttpsPortalMapping,
   ExposableServiceMapping,
   IpfsRepository,
+  EthRpcEndpoints,
   LocalProxyingStatus,
   HostHardDisk,
   HostVolumeGroup,
@@ -458,6 +459,23 @@ export interface Routes {
   httpsPortalExposableServicesGet(): Promise<ExposableServiceMapping[]>;
   /** HTTPs Portal: recreate mappings */
   httpsPortalMappingsRecreate(): Promise<void>;
+
+  /**
+   * Returns the Ethereum mainnet nodes used to resolve packages that the user
+   * can see: the local full node and the nodes added by the user
+   */
+  ethRpcEndpointsGet(): Promise<EthRpcEndpoints>;
+
+  /**
+   * Adds an Ethereum mainnet node, tried after the local full node.
+   * The argument is named `secretUrl` so logs redact it: it can carry an API key
+   */
+  ethRpcEndpointAdd(kwargs: { secretUrl: string }): Promise<void>;
+
+  /**
+   * Removes an Ethereum mainnet node added by the user
+   */
+  ethRpcEndpointRemove(kwargs: { id: string }): Promise<void>;
 
   /**
    * Attempts to cat a common IPFS hash. resolves if all OK, throws otherwise
@@ -1069,6 +1087,9 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   httpsPortalMappingsGet: {},
   httpsPortalMappingsRecreate: {},
   httpsPortalExposableServicesGet: {},
+  ethRpcEndpointsGet: {},
+  ethRpcEndpointAdd: {},
+  ethRpcEndpointRemove: {},
   ipfsTest: {},
   ipfsClientTargetSet: {},
   ipfsClientTargetGet: {},

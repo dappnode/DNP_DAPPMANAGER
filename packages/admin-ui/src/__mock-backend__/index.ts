@@ -391,11 +391,8 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
     internalIp: "192.168.0.1",
     publicIp: "85.84.83.82",
     identityAddress: "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
-    ethRemoteRpc: "http://remoteNode.dappnode:8545",
     fullnodeDomainTarget: "geth.dnp.dappnode.eth",
     newFeatureIds: [
-      //"repository",
-      //"repository-fallback",
       //"system-auto-updates",
       //"enable-ethical-metrics",
       //"change-host-password"
@@ -413,6 +410,16 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
     { lv_name: "swap_1", vg_name: "rootvg", lv_size: "976.00m" }
   ],
   lvmDiskSpaceExtend: async () => "Successfully extended LVM disk space",
+  ethRpcEndpointsGet: async () => ({
+    localNode: { ok: false, error: "beacon node is syncing [SYNCING]" },
+    userEndpoints: [
+      { id: "3f1a9c0d2b7e", host: "my-node.example.com:8545", ok: true },
+      { id: "a81c44f09e12", host: "mainnet.rpc-provider.io", ok: false, error: "request timeout [TIMEOUT]" }
+    ],
+    maxUserEndpoints: 5
+  }),
+  ethRpcEndpointAdd: async () => {},
+  ethRpcEndpointRemove: async () => {},
   ipfsClientTargetSet: async () => {},
   ipfsClientTargetGet: async () => ({
     ipfsClientTarget: IpfsClientTarget.remote,

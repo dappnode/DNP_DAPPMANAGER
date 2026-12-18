@@ -2,7 +2,12 @@ import http from "http";
 import { AddressInfo } from "net";
 import { expect } from "chai";
 import { isError } from "ethers";
-import { AllRpcEndpointsFailedError, MultiUrlJsonRpcProvider, RpcEndpoint } from "../../src/provider.js";
+import {
+  AllRpcEndpointsFailedError,
+  MultiUrlJsonRpcProvider,
+  RpcEndpoint,
+  assertMainnetRpc
+} from "../../src/provider.js";
 
 type RpcReply = { result: unknown } | { error: { code: number; message: string; data?: string } };
 type RpcHandler = (method: string) => RpcReply | "hang";
@@ -73,7 +78,7 @@ async function beaconServer(isSyncing: boolean): Promise<StubServer> {
 /** Synced node answering eth_blockNumber with the given block */
 const syncedNode =
   (block: string): RpcHandler =>
-  (method) => ({ result: method === "eth_syncing" ? false : block });
+  (method) => ({ result: method === "eth_syncing" ? false : method === "eth_chainId" ? "0x1" : block });
 
 const local = (url: string, beaconchainUrl?: string): RpcEndpoint => ({
   url,
@@ -88,11 +93,18 @@ const remote = (url: string, headers?: Record<string, string>): RpcEndpoint => (
   headers
 });
 
+const user = (url: string): RpcEndpoint => ({ url, label: "Custom node (stub)", type: "user" });
+
+/** Synced node of another chain: answers calls instead of failing */
+const gnosisNode: RpcHandler = (method) => ({
+  result: method === "eth_syncing" ? false : method === "eth_chainId" ? "0x64" : "0x"
+});
+
 /** A port nothing listens on */
 const DEAD_URL = "http://127.0.0.1:9";
 
 function userCalls(server: StubServer): string[] {
-  return server.calls.filter((method) => method !== "eth_syncing");
+  return server.calls.filter((method) => method !== "eth_syncing" && method !== "eth_chainId");
 }
 
 describe("MultiUrlJsonRpcProvider", function () {
@@ -288,5 +300,117 @@ describe("MultiUrlJsonRpcProvider", function () {
       { label: "Dappnode fallback", ok: true }
     ]);
     expect(health[0].error).to.include("ECONNREFUSED");
+  });
+});
+
+describe("MultiUrlJsonRpcProvider user endpoints", function () {
+  this.timeout(10_000);
+
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((server) => server.close()));
+  });
+
+  it("tries a user endpoint after the local one and before the remote one", async () => {
+    const userRpc = await rpcServer(syncedNode("0x3"));
+    const remoteRpc = await rpcServer(syncedNode("0x2"));
+    const provider = new MultiUrlJsonRpcProvider([local(DEAD_URL), user(userRpc.url), remote(remoteRpc.url)]);
+
+    expect(await provider.send("eth_blockNumber", [])).to.equal("0x3");
+    expect(remoteRpc.calls).to.deep.equal([]);
+  });
+
+  it("skips a user endpoint of another chain instead of trusting its answers", async () => {
+    const userRpc = await rpcServer(gnosisNode);
+    const remoteRpc = await rpcServer(syncedNode("0x2"));
+    const provider = new MultiUrlJsonRpcProvider([user(userRpc.url), remote(remoteRpc.url)]);
+
+    expect(await provider.send("eth_blockNumber", [])).to.equal("0x2");
+    expect(userCalls(userRpc)).to.deep.equal([]);
+  });
+
+  it("skips a user endpoint that is syncing", async () => {
+    const userRpc = await rpcServer((method) => ({
+      result: method === "eth_syncing" ? { currentBlock: "0x1" } : method === "eth_chainId" ? "0x1" : "0x3"
+    }));
+    const remoteRpc = await rpcServer(syncedNode("0x2"));
+    const provider = new MultiUrlJsonRpcProvider([user(userRpc.url), remote(remoteRpc.url)]);
+
+    expect(await provider.send("eth_blockNumber", [])).to.equal("0x2");
+  });
+
+  it("checks a user endpoint once for many requests", async () => {
+    const userRpc = await rpcServer(syncedNode("0x3"));
+    const provider = new MultiUrlJsonRpcProvider([user(userRpc.url), remote(DEAD_URL)]);
+
+    for (let i = 0; i < 3; i++) await provider.send("eth_blockNumber", []);
+
+    expect(userRpc.calls.filter((method) => method === "eth_chainId")).to.have.length(1);
+    expect(userCalls(userRpc)).to.have.length(3);
+  });
+
+  it("applies a new list of endpoints without rebuilding the provider", async () => {
+    const userRpc = await rpcServer(syncedNode("0x3"));
+    const remoteRpc = await rpcServer(syncedNode("0x2"));
+    const provider = new MultiUrlJsonRpcProvider([remote(remoteRpc.url)]);
+
+    expect(await provider.send("eth_blockNumber", [])).to.equal("0x2");
+    provider.setEndpoints([user(userRpc.url), remote(remoteRpc.url)]);
+    expect(await provider.send("eth_blockNumber", [])).to.equal("0x3");
+    provider.setEndpoints([remote(remoteRpc.url)]);
+    expect(await provider.send("eth_blockNumber", [])).to.equal("0x2");
+  });
+
+  it("reports a user endpoint by its URL in the health check, for the caller to match", async () => {
+    const userRpc = await rpcServer(gnosisNode);
+    const remoteRpc = await rpcServer(syncedNode("0x2"));
+    const provider = new MultiUrlJsonRpcProvider([user(userRpc.url), remote(remoteRpc.url)]);
+
+    const [userHealth] = await provider.checkEndpoints();
+
+    expect(userHealth.url).to.equal(userRpc.url);
+    expect(userHealth.ok).to.equal(false);
+    expect(userHealth.error).to.equal("not an Ethereum mainnet node (chain ID 100) [WRONG_CHAIN]");
+  });
+});
+
+describe("assertMainnetRpc", function () {
+  this.timeout(10_000);
+
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((server) => server.close()));
+  });
+
+  const rejection = (url: string): Promise<string> =>
+    assertMainnetRpc(url, "Custom node (stub)", 500).then(
+      () => "",
+      (e: Error) => e.message
+    );
+
+  it("accepts a synced mainnet node", async () => {
+    const rpc = await rpcServer(syncedNode("0x1"));
+    expect(await rejection(rpc.url)).to.equal("");
+  });
+
+  it("rejects a node of another chain", async () => {
+    const rpc = await rpcServer(gnosisNode);
+    expect(await rejection(rpc.url)).to.equal(
+      "Custom node (stub): not an Ethereum mainnet node (chain ID 100) [WRONG_CHAIN]"
+    );
+  });
+
+  it("rejects a syncing node", async () => {
+    const rpc = await rpcServer((method) => ({ result: method === "eth_chainId" ? "0x1" : true }));
+    expect(await rejection(rpc.url)).to.equal("Custom node (stub): node is syncing [SYNCING]");
+  });
+
+  it("rejects an unreachable node without revealing its URL", async () => {
+    const message = await rejection(`${DEAD_URL}/v3/my-api-key`);
+    expect(message).to.match(/^Custom node \(stub\): .*\[ECONNREFUSED\]$/);
+    expect(message).to.not.include("my-api-key");
+  });
+
+  it("rejects a node that does not answer in time", async () => {
+    const rpc = await rpcServer(() => "hang");
+    expect(await rejection(rpc.url)).to.match(/\[TIMEOUT\]$/);
   });
 });

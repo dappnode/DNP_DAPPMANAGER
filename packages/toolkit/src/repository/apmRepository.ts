@@ -4,7 +4,6 @@ import { ApmRepoVersionReturn, ApmVersionRawAndOrigin, ApmVersionState } from ".
 import * as isIPFS from "is-ipfs";
 import { isEnsDomain } from "../isEnsDomain.js";
 import { repositoryAbi } from "./params.js";
-import { MultiUrlJsonRpcProvider } from "../provider.js";
 import { JsonRpcApiProvider } from "ethers";
 
 /**
@@ -19,14 +18,6 @@ export class ApmRepository {
    */
   constructor(provider: JsonRpcApiProvider) {
     this.provider = provider;
-  }
-
-  /**
-   * Changes the Ethereum node to connect to.
-   * @param ethUrl - The URL of the Ethereum node to connect to.
-   */
-  public changeEthProvider(ethersProvider: MultiUrlJsonRpcProvider): void {
-    this.provider = ethersProvider;
   }
 
   /**

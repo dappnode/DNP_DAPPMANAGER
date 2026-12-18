@@ -8,6 +8,7 @@ import App from "./App";
 import Security from "./Security";
 import SystemUpdate from "./SystemUpdate";
 import Ipfs from "./Ipfs";
+import Ethereum from "./Ethereum";
 import SystemInfo from "./SystemInfo";
 import Profile from "./Profile";
 import { Network } from "./Network";
@@ -54,6 +55,11 @@ const SystemRoot: React.FC = () => {
       name: "IPFS",
       subPath: subPaths.ipfs,
       element: <Ipfs />
+    },
+    {
+      name: "Ethereum",
+      subPath: subPaths.ethereum,
+      element: <Ethereum />
     },
     {
       name: "Peers (legacy)",

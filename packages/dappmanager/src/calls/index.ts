@@ -52,6 +52,7 @@ export {
 export { nodeStatusGetByNetwork } from "./nodeStatusGet.js";
 export * from "./httpsPortal.js";
 export { ipfsTest } from "./ipfsTest.js";
+export { ethRpcEndpointsGet, ethRpcEndpointAdd, ethRpcEndpointRemove } from "./ethRpcEndpoints.js";
 export { ipfsClientTargetSet } from "./ipfsClientTargetSet.js";
 export { ipfsClientTargetGet } from "./ipfsClientTargetGet.js";
 export { mirrorProviderGet } from "./mirrorProviderGet.js";

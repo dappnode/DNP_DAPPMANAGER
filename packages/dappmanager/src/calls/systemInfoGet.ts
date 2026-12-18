@@ -24,7 +24,6 @@ export async function systemInfoGet(): Promise<SystemInfo> {
     internalIp: db.internalIp.get(),
     // publicIp is used to check for internet connection after installation
     publicIp: db.publicIp.get(),
-    ethRemoteRpc: "",
     // Domain map
     fullnodeDomainTarget: db.fullnodeDomainTarget.get(),
     // UI stats
