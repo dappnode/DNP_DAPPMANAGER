@@ -35,6 +35,11 @@ const errorBadges: Record<ClientErrorReason, { label: string; className: string;
     label: "Not responding",
     className: "syncing",
     explanation: "The client is running but did not answer in time, often because it is busy syncing."
+  },
+  unknown: {
+    label: "Unknown",
+    className: "waiting",
+    explanation: "The node is running, but its package gives no status to show."
   }
 };
 
@@ -80,13 +85,23 @@ const DetailsTable = ({ details }: { details: ClientDetail[] }) => (
   </table>
 );
 
-const ClientName = ({ dnpName, result }: { dnpName: string | null; result: ClientResult | null }) => {
+const ClientName = ({
+  dnpName,
+  result,
+  fallbackName
+}: {
+  dnpName: string | null;
+  result: ClientResult | null;
+  fallbackName?: string;
+}) => {
   const name =
     result && !isClientError(result) && result.name
       ? capitalize(result.name)
-      : dnpName
-        ? capitalize(dnpName.split(".")[0].split("-")[0] ?? "-")
-        : "-";
+      : fallbackName
+        ? capitalize(fallbackName)
+        : dnpName
+          ? capitalize(dnpName.split(".")[0].split("-")[0] ?? "-")
+          : "-";
   return dnpName ? <Link to={`/${packagesRelativePath}/${dnpName}/info`}>{name}</Link> : <>{name}</>;
 };
 
@@ -112,12 +127,11 @@ const ErrorBadge = ({ id, error }: { id: string; error: ClientError }) => {
   );
 };
 
-const SyncBadge = ({ id, data, layer }: { id: string; data: Data; layer: "execution" | "consensus" }) => {
+const SyncBadge = ({ id, data, positionLabel }: { id: string; data: Data; positionLabel: string | null }) => {
   const badge = stateBadges[data.state] ?? stateBadges[data.isSynced ? "synced" : "syncing"];
-  const position = `${layer === "consensus" ? "SLOT" : "BLOCK"} ${data.currentBlock.toLocaleString("en-US")}`;
   const content = (
     <div className="status-stack">
-      <div>{position}</div>
+      <div>{positionLabel ? `${positionLabel} ${data.currentBlock.toLocaleString("en-US")}` : <>&nbsp;</>}</div>
       <div className={`badge-status ${badge.className}`}>{badge.label}</div>
     </div>
   );
@@ -170,19 +184,23 @@ const StartingPhase = ({ error }: { error: ClientError }) => {
  * running after it synced, and problems worth flagging.
  */
 export const ClientSyncStatus = ({
+  id,
   label,
-  layer,
-  network,
+  positionLabel,
   dnpName,
+  fallbackName,
   result
 }: {
+  /** Unique on the page: it names the tooltips of this row */
+  id: string;
   label: string;
-  layer: "execution" | "consensus";
-  network: string;
+  /** Name of the node's position, e.g. "BLOCK" or "SLOT". Null if the node gives none */
+  positionLabel: string | null;
   dnpName: string | null;
+  /** Name to show while the node gives none itself. Defaults to the first word of the package name */
+  fallbackName?: string;
   result: ClientResult | null;
 }) => {
-  const id = `${layer}-${network}`;
   const data = result && !isClientError(result) ? result : null;
   const error = result && isClientError(result) ? result : null;
 
@@ -191,13 +209,13 @@ export const ClientSyncStatus = ({
       <div className="status-client-row">
         <div className="network-stat-col">
           <div>{label}</div>
-          <span>{result ? <ClientName dnpName={dnpName} result={result} /> : "-"}</span>
+          <span>{result ? <ClientName dnpName={dnpName} result={result} fallbackName={fallbackName} /> : "-"}</span>
         </div>
         <div className="status-client-details">
           {data ? (
             <div className="network-stat-col">
               <div>PEERS</div>
-              <span>{data.peers}</span>
+              <span>{data.peers ?? "-"}</span>
             </div>
           ) : (
             <div />
@@ -211,7 +229,7 @@ export const ClientSyncStatus = ({
             ) : error ? (
               <ErrorBadge id={`${id}-error`} error={error} />
             ) : data ? (
-              <SyncBadge id={`${id}-details`} data={data} layer={layer} />
+              <SyncBadge id={`${id}-details`} data={data} positionLabel={positionLabel} />
             ) : null}
           </div>
         </div>

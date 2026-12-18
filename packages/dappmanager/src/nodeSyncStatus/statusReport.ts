@@ -126,6 +126,47 @@ export function toPort(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0 && value < 65536 ? value : undefined;
 }
 
+/** Every node a package declares in its manifest `nodes` field with a `status-report` probe */
+export function getReportedNodes(dnpName: string): { serviceName: string; node: NodeDeclaration }[] {
+  try {
+    const nodes = readManifestIfExists(dnpName)?.nodes;
+    if (!isRecord(nodes)) return [];
+    return Object.entries(nodes).flatMap(([serviceName, node]) =>
+      isRecord(node) && isRecord(node.probe) && node.probe.kind === "status-report" ? [{ serviceName, node }] : []
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The report in the latest run of a container's healthcheck, and whether Docker still counts the container
+ * as starting, which it does until the first run succeeds or the start period ends.
+ */
+export async function readHealthcheckReport(
+  containerName: string,
+  nowMs: number
+): Promise<{ report: NodeStatusReport | null; isStarting: boolean }> {
+  const inspect = await dockerContainerInspect(containerName);
+  // Docker gives the interval in nanoseconds, and 0 when the image or compose leaves the default
+  const intervalNs = inspect.Config?.Healthcheck?.Interval ?? 0;
+  const intervalSeconds = intervalNs > 0 ? intervalNs / 1e9 : DEFAULT_INTERVAL_SECONDS;
+  const health = inspect.State?.Health;
+  return { report: getLatestReport(health?.Log, intervalSeconds, nowMs), isStarting: health?.Status === "starting" };
+}
+
+const HTTP_REPORT_TIMEOUT_MS = 3_000;
+
+/** The report a node serves over HTTP, on the port and path its package declares. Throws if it cannot be reached */
+export async function readHttpReport(ip: string, port: number, path: string): Promise<NodeStatusReport | null> {
+  const response = await fetch(`http://${ip}:${port}${path}`, { signal: AbortSignal.timeout(HTTP_REPORT_TIMEOUT_MS) });
+  if (!response.ok) return null;
+  // A report is one short line: anything much larger is something else, and is not read
+  const length = Number(response.headers.get("content-length") ?? 0);
+  if (length > 8 * nodeStatusReportLimits.maxBytes) return null;
+  return parseStatusReport(await response.text());
+}
+
 /**
  * The status report of the node a package runs for a role, read from its container's healthcheck. Null
  * unless the package declares the node in its manifest `nodes` field with `report: healthcheck`, so a
@@ -144,11 +185,7 @@ export async function getNodeStatusReport(
     const container = dnp?.containers.find((c) => c.serviceName === declaration.serviceName);
     if (!container) return null;
 
-    const inspect = await dockerContainerInspect(container.containerName);
-    // Docker gives the interval in nanoseconds, and 0 when the image or compose leaves the default
-    const intervalNs = inspect.Config?.Healthcheck?.Interval ?? 0;
-    const intervalSeconds = intervalNs > 0 ? intervalNs / 1e9 : DEFAULT_INTERVAL_SECONDS;
-    return getLatestReport(inspect.State?.Health?.Log, intervalSeconds, nowMs);
+    return (await readHealthcheckReport(container.containerName, nowMs)).report;
   } catch {
     return null;
   }

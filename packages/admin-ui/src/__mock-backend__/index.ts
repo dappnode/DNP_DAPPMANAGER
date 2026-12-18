@@ -223,6 +223,97 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
       }
     }
   }),
+  packageNodesStatusGet: async () => [
+    {
+      dnpName: "bitcoin.dnp.dappnode.eth",
+      serviceName: "bitcoin.dnp.dappnode.eth",
+      network: "bitcoin",
+      role: "node",
+      unit: "blocks",
+      result: {
+        name: "bitcoin",
+        state: "synced",
+        isSynced: true,
+        currentBlock: 926431,
+        progress: 100,
+        peers: 11,
+        background: "Building txindex",
+        details: [
+          { label: "Latest block", value: "926,431, 7 min old" },
+          { label: "Node reports", value: "Synced" },
+          { label: "Pruned", value: "No" }
+        ]
+      }
+    },
+    {
+      dnpName: "near.dnp.dappnode.eth",
+      serviceName: "near",
+      network: "near",
+      role: "node",
+      unit: "blocks",
+      result: {
+        name: "near",
+        state: "syncing",
+        isSynced: false,
+        currentBlock: 171200450,
+        progress: 62,
+        peers: 34,
+        phase: "Downloading blocks",
+        phaseProgress: 62,
+        behind: { count: 48210, unit: "blocks" },
+        etaSeconds: 2700,
+        details: [
+          { label: "Latest block", value: "171,200,450, 14 h 2 min old" },
+          { label: "Sync target", value: "171,248,660" },
+          { label: "Node reports", value: "Syncing" },
+          { label: "Validator account", value: "a_validator_with_a_long_account_name.poolv1.near" }
+        ]
+      }
+    },
+    {
+      dnpName: "juno.dnp.dappnode.eth",
+      serviceName: "juno",
+      network: "starknet",
+      role: "node",
+      unit: "blocks",
+      result: {
+        name: "juno",
+        state: "waiting",
+        isSynced: false,
+        currentBlock: 0,
+        progress: 0,
+        peers: null,
+        phase: "Waiting for the Ethereum execution client",
+        phaseProgress: null,
+        issues: ["Ethereum execution client is not synced"],
+        details: [
+          { label: "Node reports", value: "Syncing" },
+          { label: "Ethereum execution client", value: "Not synced" }
+        ]
+      }
+    },
+    {
+      dnpName: "pathfinder.dnp.dappnode.eth",
+      serviceName: "pathfinder",
+      network: "starknet",
+      role: "node",
+      unit: "blocks",
+      result: {
+        error: "The node's API is not answering yet",
+        reason: "starting",
+        phase: "Downloading snapshot",
+        phaseProgress: 37
+      }
+    },
+    {
+      dnpName: "my-chain.public.dappnode.eth",
+      serviceName: "node",
+      network: null,
+      role: "node",
+      unit: "blocks",
+      result: { error: "No recent status report from the package", reason: "unknown" }
+    }
+  ],
   changeIpfsTimeout: async () => {},
   cleanCache: async () => {},
   cleanDb: async () => {},

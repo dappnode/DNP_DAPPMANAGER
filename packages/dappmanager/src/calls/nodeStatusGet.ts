@@ -97,7 +97,9 @@ async function toClientError(
   return { error: describeError(error), ...(reason ? { reason } : {}), ...startingPhase };
 }
 
-async function getNodeStatus(network: DashboardSupportedNetwork): Promise<{ ec: ClientResult; cc: ClientResult }> {
+export async function getNodeStatus(
+  network: DashboardSupportedNetwork
+): Promise<{ ec: ClientResult; cc: ClientResult }> {
   const [ecDnpNames, ccDnpNames] = await Promise.all([
     executionClientsGetByNetworks({ networks: [network] }),
     consensusClientsGetByNetworks({ networks: [network] })

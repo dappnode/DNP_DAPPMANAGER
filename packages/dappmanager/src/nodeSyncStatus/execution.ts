@@ -257,6 +257,6 @@ function getExecutionDetails(
 
 /** A client that is not synced and has no peers cannot progress, whatever phase it is in */
 function withPeersCheck(data: NonNullable<ClientData>): NonNullable<ClientData> {
-  if (data.peers > 0) return data;
+  if (data.peers !== 0) return data;
   return { ...data, state: "stalled", phase: `No peers (${data.phase ?? "syncing"})` };
 }

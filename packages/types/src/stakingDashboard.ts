@@ -19,11 +19,12 @@ export type ClientData = {
   state: ClientSyncState;
   /** Same as state === "synced", kept for older consumers of this API */
   isSynced: boolean;
-  /** Execution block number, or consensus slot */
+  /** Execution block number, or consensus slot. 0 when the node does not give one */
   currentBlock: number;
   /** 0-100, kept for older consumers of this API: 100 when synced, 0 when unknown */
   progress: number;
-  peers: number;
+  /** Null when the node does not report its peers, which only a node of another chain may do */
+  peers: number | null;
   /** What the client is doing while not synced, e.g. "Downloading state" */
   phase?: string;
   /** Progress of the current phase, 0-99, or null when the client gives no way to measure it */
@@ -32,7 +33,7 @@ export type ClientData = {
    * How far the client is behind the chain head, when known. `count` is left out when only the time is
    * known, and `approximate` marks a count estimated from that time.
    */
-  behind?: { count?: number; unit: "blocks" | "slots"; seconds?: number; approximate?: boolean };
+  behind?: { count?: number; unit: string; seconds?: number; approximate?: boolean };
   /** Estimated seconds until the current phase ends, when it can be estimated */
   etaSeconds?: number;
   /** Work still running after the client reached the head, e.g. "Indexing transactions" */
@@ -47,8 +48,9 @@ export type ClientData = {
  * - starting: the container runs but its API does not answer yet (checkpoint or snapshot download, database opening)
  * - stopped: the container is not running
  * - unresponsive: the container runs but the API timed out, e.g. busy syncing
+ * - unknown: the container runs but nothing tells what the node is doing, e.g. its package prints no status report
  */
-export type ClientErrorReason = "starting" | "stopped" | "unresponsive";
+export type ClientErrorReason = "starting" | "stopped" | "unresponsive" | "unknown";
 
 export type ClientError = {
   /** Short description of what went wrong, e.g. "Connection refused" or "HTTP 503" */
@@ -63,6 +65,21 @@ export type ClientError = {
 export type ClientResult = ClientData | ClientError;
 
 export type NodeStatus = { ec: ClientResult; cc: ClientResult };
+
+/**
+ * A node of any chain that a package declares in its manifest `nodes` field with a `status-report` probe.
+ * Its status comes from the report the package prints, judged with the same rules as the staking clients.
+ */
+export type PackageNodeStatus = {
+  dnpName: string;
+  serviceName: string;
+  /** Network the package declares, e.g. "bitcoin". Null if it declares none */
+  network: string | null;
+  role: string;
+  /** Unit of the node's height, e.g. "blocks" */
+  unit: string;
+  result: NonNullable<ClientResult>;
+};
 
 export type NetworkStatus = {
   nodeStatus: NodeStatus | undefined;
