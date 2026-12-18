@@ -1,12 +1,16 @@
 import { JsonRpcProvider, FetchRequest, isError } from "ethers";
 
-export type RpcEndpointType = "local" | "remote";
+/**
+ * - local: the Dappnode's own full node, used only while it is synced
+ * - user: a node added by the user, used only while it is a synced mainnet node
+ * - remote: last resort, always tried
+ */
+export type RpcEndpointType = "local" | "user" | "remote";
 
 export interface RpcEndpoint {
   url: string;
   /** Name used in logs and errors instead of the URL */
   label: string;
-  /** "local" endpoints are only used while their sync probe passes */
   type: RpcEndpointType;
   /** Beacon node paired with a local execution client, probed before it */
   beaconchainUrl?: string;
@@ -28,6 +32,8 @@ export interface MultiUrlJsonRpcProviderOptions {
   probeTimeoutMs?: number;
   /** How long the result of a local endpoint probe is reused */
   healthTtlMs?: number;
+  /** How long the result of a user endpoint probe is reused */
+  userHealthTtlMs?: number;
 }
 
 export interface RpcEndpointFailure {
@@ -37,6 +43,7 @@ export interface RpcEndpointFailure {
 }
 
 export interface RpcEndpointHealth {
+  url: string;
   label: string;
   type: RpcEndpointType;
   ok: boolean;
@@ -67,7 +74,7 @@ type Probe = { ok: true } | { ok: false; failure: RpcEndpointFailure };
 
 type EndpointState = RpcEndpoint & {
   provider: JsonRpcProvider;
-  /** Last probe result of a local endpoint */
+  /** Last probe result of a local or user endpoint */
   health?: { probe: Probe; checkedAt: number };
   /** Probe in flight, shared by concurrent requests */
   probing?: Promise<Probe>;
@@ -78,6 +85,9 @@ type EndpointState = RpcEndpoint & {
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
 const DEFAULT_HEALTH_TTL_MS = 30_000;
+// User endpoints are often metered third-party services: probe them sparingly
+const DEFAULT_USER_HEALTH_TTL_MS = 5 * 60_000;
+const MAINNET_CHAIN_ID = 1n;
 
 /**
  * JSON-RPC provider that sends each request to the first usable endpoint of an
@@ -89,11 +99,10 @@ export class MultiUrlJsonRpcProvider extends JsonRpcProvider {
   private readonly requestTimeoutMs: number;
   private readonly probeTimeoutMs: number;
   private readonly healthTtlMs: number;
+  private readonly userHealthTtlMs: number;
 
   constructor(endpoints: RpcEndpoint[], options: MultiUrlJsonRpcProviderOptions = {}) {
-    if (!endpoints || endpoints.length === 0) {
-      throw new Error("MultiUrlJsonRpcProvider: at least one endpoint is required");
-    }
+    assertNotEmpty(endpoints);
     // The base provider is never used to send: every request goes through send()
     super(endpoints[0].url, "mainnet", { staticNetwork: true });
 
@@ -101,15 +110,30 @@ export class MultiUrlJsonRpcProvider extends JsonRpcProvider {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
     this.healthTtlMs = options.healthTtlMs ?? DEFAULT_HEALTH_TTL_MS;
+    this.userHealthTtlMs = options.userHealthTtlMs ?? DEFAULT_USER_HEALTH_TTL_MS;
 
-    this.endpoints = endpoints.map((ep) => {
-      const fetchRequest = new FetchRequest(ep.url);
-      fetchRequest.timeout = this.requestTimeoutMs;
-      Object.entries(ep.headers ?? {}).forEach(([header, value]) => {
-        fetchRequest.setHeader(header, value);
-      });
-      return { ...ep, provider: new JsonRpcProvider(fetchRequest, "mainnet", { staticNetwork: true }) };
-    });
+    this.endpoints = endpoints.map((ep) => this.buildEndpoint(ep));
+  }
+
+  /**
+   * Replaces the list of endpoints. Requests already in flight finish on the
+   * previous list. Endpoints that did not change keep their probe result.
+   */
+  setEndpoints(endpoints: RpcEndpoint[]): void {
+    assertNotEmpty(endpoints);
+    const previous = new Map(this.endpoints.map((ep) => [endpointKey(ep), ep]));
+    this.endpoints = endpoints.map((ep) => previous.get(endpointKey(ep)) ?? this.buildEndpoint(ep));
+  }
+
+  private buildEndpoint(ep: RpcEndpoint): EndpointState {
+    return {
+      url: ep.url,
+      label: ep.label,
+      type: ep.type,
+      beaconchainUrl: ep.beaconchainUrl,
+      headers: ep.headers,
+      provider: buildJsonRpcProvider(ep.url, this.requestTimeoutMs, ep.headers)
+    };
   }
 
   /**
@@ -122,7 +146,7 @@ export class MultiUrlJsonRpcProvider extends JsonRpcProvider {
     let lastError: unknown;
 
     for (const ep of this.endpoints) {
-      if (ep.type === "local") {
+      if (ep.type !== "remote") {
         const probe = await this.probe(ep);
         if (!probe.ok) {
           failures.push(probe.failure);
@@ -154,23 +178,25 @@ export class MultiUrlJsonRpcProvider extends JsonRpcProvider {
   async checkEndpoints(): Promise<RpcEndpointHealth[]> {
     return Promise.all(
       this.endpoints.map(async (ep): Promise<RpcEndpointHealth> => {
-        const probe = ep.type === "local" ? await this.probe(ep, true) : await this.probeReachable(ep);
+        const probe = ep.type === "remote" ? await this.probeReachable(ep) : await this.probe(ep, true);
+        const health = { url: ep.url, label: ep.label, type: ep.type };
         return probe.ok
-          ? { label: ep.label, type: ep.type, ok: true }
-          : { label: ep.label, type: ep.type, ok: false, error: `${probe.failure.message} [${probe.failure.code}]` };
+          ? { ...health, ok: true }
+          : { ...health, ok: false, error: `${probe.failure.message} [${probe.failure.code}]` };
       })
     );
   }
 
   /**
-   * Sync probe of a local endpoint, cached for `healthTtlMs`.
+   * Probe of a local or user endpoint, cached and shared by concurrent requests.
    */
   private probe(ep: EndpointState, force = false): Promise<Probe> {
+    const ttl = ep.type === "user" ? this.userHealthTtlMs : this.healthTtlMs;
     const cached = ep.health;
-    if (!force && cached && Date.now() - cached.checkedAt < this.healthTtlMs) return Promise.resolve(cached.probe);
+    if (!force && cached && Date.now() - cached.checkedAt < ttl) return Promise.resolve(cached.probe);
 
     if (!ep.probing) {
-      ep.probing = this.probeSynced(ep)
+      ep.probing = (ep.type === "user" ? this.probeMainnet(ep) : this.probeSynced(ep))
         .then((probe) => {
           ep.health = { probe, checkedAt: Date.now() };
           if (probe.ok) this.setStatus(ep, "ok");
@@ -208,6 +234,19 @@ export class MultiUrlJsonRpcProvider extends JsonRpcProvider {
     }
   }
 
+  /**
+   * A user endpoint is usable when it is a synced Ethereum mainnet node. A node
+   * of another chain would answer every call with empty data instead of failing.
+   */
+  private async probeMainnet(ep: EndpointState): Promise<Probe> {
+    try {
+      const failure = await findMainnetProblem(ep.provider, this.probeTimeoutMs);
+      return failure ? { ok: false, failure: { label: ep.label, ...failure } } : { ok: true };
+    } catch (err) {
+      return { ok: false, failure: describeFailure(ep, err) };
+    }
+  }
+
   private async probeReachable(ep: EndpointState): Promise<Probe> {
     try {
       await withTimeout(ep.provider.send("web3_clientVersion", []), this.probeTimeoutMs);
@@ -236,6 +275,57 @@ export class MultiUrlJsonRpcProvider extends JsonRpcProvider {
   }
 }
 
+/**
+ * Checks that a URL is a synced Ethereum mainnet JSON-RPC node, as required of
+ * a user endpoint. Throws an error that names the node by `label`, not by URL.
+ */
+export async function assertMainnetRpc(
+  url: string,
+  label: string,
+  timeoutMs = DEFAULT_PROBE_TIMEOUT_MS
+): Promise<void> {
+  const provider = buildJsonRpcProvider(url, timeoutMs);
+  try {
+    const failure = await findMainnetProblem(provider, timeoutMs).catch((err) => describeFailure({ url, label }, err));
+    if (failure) throw new Error(`${label}: ${failure.message} [${failure.code}]`);
+  } finally {
+    provider.destroy();
+  }
+}
+
+async function findMainnetProblem(
+  provider: JsonRpcProvider,
+  timeoutMs: number
+): Promise<Omit<RpcEndpointFailure, "label"> | undefined> {
+  // Sent together so ethers batches them in one HTTP request
+  const [chainId, syncing] = await withTimeout(
+    Promise.all([provider.send("eth_chainId", []), provider.send("eth_syncing", [])]),
+    timeoutMs
+  );
+  if (BigInt(chainId) !== MAINNET_CHAIN_ID)
+    return { code: "WRONG_CHAIN", message: `not an Ethereum mainnet node (chain ID ${BigInt(chainId)})` };
+  if (syncing !== false) return { code: "SYNCING", message: "node is syncing" };
+  return undefined;
+}
+
+function buildJsonRpcProvider(url: string, timeoutMs: number, headers: Record<string, string> = {}): JsonRpcProvider {
+  const fetchRequest = new FetchRequest(url);
+  fetchRequest.timeout = timeoutMs;
+  Object.entries(headers).forEach(([header, value]) => fetchRequest.setHeader(header, value));
+  return new JsonRpcProvider(fetchRequest, "mainnet", { staticNetwork: true });
+}
+
+function assertNotEmpty(endpoints: RpcEndpoint[]): void {
+  if (!endpoints || endpoints.length === 0) {
+    throw new Error("MultiUrlJsonRpcProvider: at least one endpoint is required");
+  }
+}
+
+/** Identity of an endpoint configuration */
+function endpointKey(ep: RpcEndpoint): string {
+  return JSON.stringify([ep.url, ep.label, ep.type, ep.beaconchainUrl, ep.headers]);
+}
+
 function notSynced(ep: EndpointState, message: string): Probe {
   return { ok: false, failure: { label: ep.label, code: "SYNCING", message } };
 }
@@ -256,7 +346,7 @@ function isContractRevert(err: unknown): boolean {
  * Reduces any error thrown while talking to an endpoint to a code and a
  * message that name the endpoint by its label, never by its URL.
  */
-function describeFailure(ep: EndpointState, err: unknown): RpcEndpointFailure {
+function describeFailure(ep: Pick<RpcEndpoint, "url" | "label" | "beaconchainUrl">, err: unknown): RpcEndpointFailure {
   const error = asRecord(err);
   const cause = asRecord(error?.cause);
   const info = asRecord(error?.info);

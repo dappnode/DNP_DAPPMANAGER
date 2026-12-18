@@ -922,7 +922,6 @@ export interface SystemInfo {
   internalIp: string; // "192.168.0.1",
   // publicIp is used to check for internet connection after installation
   publicIp: string;
-  ethRemoteRpc: string;
   // Domain maps
   fullnodeDomainTarget: string;
   // UI stats
@@ -979,6 +978,25 @@ export interface DistributedFile {
   size: number;
   filename?: string; // Required for "mirror": filename within the package dir (e.g. "avatar.png")
   packageHash?: string; // Required for "mirror": package directory CID; mirror URL is {baseUrl}/{packageHash}/{filename}
+}
+
+export interface EthRpcEndpointStatus {
+  ok: boolean;
+  /** Why the node is not usable. Never contains its URL */
+  error?: string;
+}
+
+export interface EthUserRpcEndpoint extends EthRpcEndpointStatus {
+  /** Identifier to remove the node. Its URL is never returned, it can carry an API key */
+  id: string;
+  host: string;
+}
+
+export interface EthRpcEndpoints {
+  localNode: EthRpcEndpointStatus;
+  /** Nodes added by the user, in the order they are tried */
+  userEndpoints: EthUserRpcEndpoint[];
+  maxUserEndpoints: number;
 }
 
 export interface IpfsRepository {

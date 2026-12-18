@@ -14,6 +14,7 @@ export const mainDbIncludedKeys: Record<string, BackupDbKeyCategory> = {
   // User settings
   "auto-update-settings": "settings",
   notifications: "settings", // Ethical metrics config
+  "eth-user-rpc-urls": "settings",
   "ipfs-client-target": "settings",
   "ipfs-gateway": "settings",
   "ipfs-gateways": "settings",

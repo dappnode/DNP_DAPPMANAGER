@@ -17,6 +17,7 @@ export const subPaths = {
   network: "network",
   update: "update",
   ipfs: "ipfs",
+  ethereum: "ethereum",
   peers: "add-ipfs-peer", // Mantain it for backwards compatibility with the previous IFPS peer links
   profile: "profile",
   advanced: "advanced",

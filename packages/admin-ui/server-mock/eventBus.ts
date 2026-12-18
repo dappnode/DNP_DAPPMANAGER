@@ -19,7 +19,6 @@ export const eventBus: EventBus = {
   requestDevices: emptySubscription,
   requestPackages: emptySubscription,
   requestSystemInfo: emptySubscription,
-  runEthClientInstaller: emptySubscription,
   runEthicalMetricsInstaller: emptySubscription,
   runNatRenewal: emptySubscription,
   runStakerCacheUpdate: emptySubscription,

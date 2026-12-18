@@ -277,8 +277,6 @@ export const params = {
 
   // Fullnode names
   ALLOWED_FULLNODE_DNP_NAMES: ["geth.dnp.dappnode.eth", "parity.dnp.dappnode.eth"],
-  // Default fullnode alias
-  FULLNODE_ALIAS: "fullnode.dappnode",
 
   // ETHFORWARD / HTTP proxy params
   ETHFORWARD_IPFS_REDIRECT: "http://ipfs.dappnode:8080",

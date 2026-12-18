@@ -27,6 +27,7 @@ import { resumeRestoreIfInterrupted } from "./fullBackup/restore.js";
 import { restoreDeps } from "./fullBackup/restoreDeps.js";
 import { DappNodeDirectory, DappNodeRegistry, MultiUrlJsonRpcProvider } from "@dappnode/toolkit";
 import { Consensus, Execution, MevBoost, Signer } from "@dappnode/stakers";
+import { buildEthRpcEndpoints } from "./utils/ethRpcEndpoints.js";
 
 const controller = new AbortController();
 
@@ -61,29 +62,30 @@ const versionData = getVersionData();
 if (versionData.ok) logs.info("Version info", versionData.data);
 else logs.error(`Error getting version data: ${versionData.message}`);
 
-const providers = new MultiUrlJsonRpcProvider(
-  [
-    {
-      url: "http://execution.mainnet.dncore.dappnode:8545",
-      beaconchainUrl: "http://beacon-chain.mainnet.dncore.dappnode:3500",
-      label: "Local node",
-      type: "local"
-    },
-    {
-      url: params.ETH_MAINNET_RPC_URL_REMOTE,
-      label: "Dappnode fallback",
-      type: "remote",
-      headers: {
-        ["x-dappmanager-version"]: `${versionData.data.version}-${db.versionData.get().commit?.slice(0, 8)}`
-      }
+function getEthRpcEndpoints() {
+  return buildEthRpcEndpoints({
+    localUrl: "http://execution.mainnet.dncore.dappnode:8545",
+    localBeaconchainUrl: "http://beacon-chain.mainnet.dncore.dappnode:3500",
+    userUrls: db.ethUserRpcUrls.get(),
+    fallbackUrl: params.ETH_MAINNET_RPC_URL_REMOTE,
+    fallbackHeaders: {
+      ["x-dappmanager-version"]: `${versionData.data.version}-${db.versionData.get().commit?.slice(0, 8)}`
     }
-  ],
-  { log: (level, message) => logs[level](message) }
-);
+  });
+}
+
+export const ethProvider = new MultiUrlJsonRpcProvider(getEthRpcEndpoints(), {
+  log: (level, message) => logs[level](message)
+});
+
+/** Applies a change in the nodes added by the user, without a restart */
+export function reloadEthRpcEndpoints(): void {
+  ethProvider.setEndpoints(getEthRpcEndpoints());
+}
 
 // Required db to be initialized
-export const directory = new DappNodeDirectory(providers);
-export const dappnodeInstaller = new DappnodeInstaller(ipfsUrls, providers);
+export const directory = new DappNodeDirectory(ethProvider);
+export const dappnodeInstaller = new DappnodeInstaller(ipfsUrls, ethProvider);
 
 export const publicRegistry = new DappNodeRegistry("public");
 
@@ -131,7 +133,7 @@ startDaemons(
   consensus,
   signer,
   mevBoost,
-  () => providers.checkEndpoints(),
+  () => ethProvider.checkEndpoints(),
   controller.signal
 );
 
