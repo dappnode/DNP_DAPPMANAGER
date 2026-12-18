@@ -54,7 +54,8 @@ prepare_host() {
 # Docker as the old Dappnode ISOs left it: Debian's engine and docker-compose, next to
 # Docker's own plugins
 install_old_iso_docker() {
-    apt-get install -y -qq --no-install-recommends docker.io docker-compose >/dev/null 2>&1
+    # From the release itself: its security repository no longer has every package
+    apt-get install -y -qq -t "$(codename)" --no-install-recommends docker.io docker-compose >/dev/null 2>&1
     apt-get install -y -qq docker-buildx-plugin >/dev/null 2>&1
     apt-mark auto docker-buildx-plugin >/dev/null
     for package in docker.io docker-compose docker-buildx-plugin; do
