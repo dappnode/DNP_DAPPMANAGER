@@ -20,7 +20,11 @@ export const apiUrls = {
   downloadWireguardConfig: urlJoin(apiUrl, "wireguard-config"),
   fileDownload: urlJoin(apiUrl, "file-download"),
   containerLogs: urlJoin(apiUrl, "container-logs"),
-  userActionLogs: urlJoin(apiUrl, "user-action-logs")
+  userActionLogs: urlJoin(apiUrl, "user-action-logs"),
+  fullBackup: urlJoin(apiUrl, "full-backup"),
+  fullBackupInspect: urlJoin(apiUrl, "full-backup/inspect"),
+  fullBackupPending: urlJoin(apiUrl, "full-backup/pending"),
+  fullBackupRestore: urlJoin(apiUrl, "full-backup/restore")
 };
 export const socketIoUrl = apiUrl;
 
@@ -89,10 +93,19 @@ export const mainSmooth = "https://smooth.dappnode.io/";
 export const docsSmooth = "https://docs.dappnode.io/docs/smooth/";
 export const brainSmooth = "http://brain.web3signer.dappnode/";
 
+// Glamsterdam (Gloas / ePBS): from the fork on, builders are configured per validator in the
+// Staking Brain and the MEV-Boost setting no longer affects block production.
+// Networks listed here show the MEV-Boost column as deprecated.
+// Hoodi: epoch 143616, amsterdamTime 1797361944 (eth-clients/hoodi metadata).
+export const glamsterdamMevBoostDeprecation: Partial<Record<string, { forkTime: string; brainUrl: string }>> = {
+  hoodi: { forkTime: "Dec 15, 2026, 19:12 UTC", brainUrl: "http://brain.web3signer-hoodi.dappnode/" }
+};
+
 const docsBaseUrl = "https://docs.dappnode.io";
 
 export const docsUrl = {
   main: docsBaseUrl,
+  install: `${docsBaseUrl}/docs/user/install/overview`,
   recoverPasswordGuide: `${docsBaseUrl}/docs/user/getting-started/register#troubleshooting`,
   connectToRouter: `${docsBaseUrl}/docs/user/getting-started/connect-dappnode-to-the-router`,
   connectWifi: `${docsBaseUrl}/docs/user/access-your-dappnode/wifi`,
@@ -113,11 +126,12 @@ export const docsUrl = {
   premiumOverview: `${docsBaseUrl}/docs/user/dappnode-premium/overview`,
   premiumBackupNode: `${docsBaseUrl}/docs/user/dappnode-premium/premium-services#backup-node-for-validators`,
   premiumBackupValidatorsLimit: `${docsBaseUrl}/docs/user/dappnode-premium/premium-services#validators-limit`,
-  starknetDocs: `${docsBaseUrl}/docs/user/staking/starknet/solo`
+  starknetDocs: `${docsBaseUrl}/docs/user/staking/starknet/solo`,
+  uiTelemetry: `${docsBaseUrl}/docs/user/ui-telemetry`
 };
 
 export const forumUrl = {
-  telegramHowTo: "https://forum.dappnode.io/t/set-up-your-dappnode-telegram-bot/816/4",
+  telegramHowTo: "https://forum.dappnode.io/t/set-up-your-dappnode-telegram-bot/816",
   ipfsRemoteHowTo: "https://forum.dappnode.io/t/how-to-use-dappnode-ipfs-remote/1295",
   expandFileSystemHowTo: "https://forum.dappnode.io/t/how-to-expand-your-dappnode-filesystem-space/1296"
 };

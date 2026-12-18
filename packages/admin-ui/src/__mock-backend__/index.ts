@@ -2,6 +2,7 @@ import { BeaconBackupNetworkStatus, IpfsClientTarget, PortProtocol, Routes } fro
 import { autoUpdate } from "./autoUpdate";
 import { devices } from "./devices";
 import { fetchPkgsData } from "./fetchPkgsData";
+import { mockFullBackupStatus } from "./fullBackup";
 import { httpsPortal } from "./httpsPortal";
 import { localProxying } from "./localProxying";
 import { notifications } from "./notifications";
@@ -40,28 +41,195 @@ const dappnodeWebName = "Mock-DAppNode";
 export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
   backupGet: async () => "64020f6e8d2d02aa2324dab9cd68a8ccb186e192232814f79f35d4c2fbf2d1cc",
   backupRestore: async () => {},
-  chainDataGet: async () => [
+  fullBackupRestoreStatus: async () => ({ status: "idle", steps: [], warnings: [], stoppedValidators: [] }),
+  fullBackupPendingGet: async () => [
     {
-      dnpName: "geth.dnp.dappnode.eth",
-      syncing: true,
-      error: false,
-      message: ["Blocks synced: 543000 / 654000", "States pulled: 25314123 / 154762142"].join("\n\n"),
-      help: "http://geth.io"
-    },
-    {
-      dnpName: "rinkeby.dnp.dappnode.eth",
-      syncing: true,
-      error: false,
-      message: "Blocks synced: 543000 / 654000",
-      progress: 0.83027522935
+      fileName: "dappnode-backup-2026-11-22T18-40-00Z-9f3c.dnbackup",
+      sizeBytes: 1843200,
+      createdAt: "2026-11-22T18:40:00.000Z",
+      slashingProtectionExported: [{ dnpName: "web3signer.dnp.dappnode.eth", validatorCount: 4 }]
     }
   ],
+  fullBackupPendingDiscard: async () => {},
+  fullBackupUploadDiscard: async () => {},
+  fullBackupInfo: async () => ({
+    passwordMinLength: 10,
+    packages: [
+      {
+        dnpName: "dappmanager.dnp.dappnode.eth",
+        version: "0.2.95",
+        isCore: true,
+        coverage: "covered",
+        validator: false,
+        exportsSlashingProtection: false,
+        backupItems: [],
+        namedVolumes: ["dappmanagerdnpdappnodeeth_data"]
+      },
+      {
+        dnpName: "bind.dnp.dappnode.eth",
+        version: "0.2.12",
+        isCore: true,
+        coverage: "stateless",
+        validator: false,
+        exportsSlashingProtection: false,
+        backupItems: [],
+        namedVolumes: []
+      },
+      {
+        dnpName: "geth.dnp.dappnode.eth",
+        version: "1.14.0",
+        isCore: false,
+        coverage: "not-covered",
+        validator: false,
+        exportsSlashingProtection: false,
+        backupItems: [],
+        namedVolumes: ["gethdnpdappnodeeth_data"]
+      },
+      {
+        dnpName: "rotki.dnp.dappnode.eth",
+        version: "1.3.0",
+        isCore: false,
+        coverage: "covered",
+        validator: false,
+        exportsSlashingProtection: false,
+        backupItems: ["data", "logs"],
+        namedVolumes: ["rotkidnpdappnodeeth_data"]
+      },
+      {
+        dnpName: "web3signer.dnp.dappnode.eth",
+        version: "2.1.0",
+        isCore: false,
+        coverage: "covered",
+        validator: true,
+        exportsSlashingProtection: true,
+        backupItems: ["keystores", "brain-db"],
+        namedVolumes: ["web3signerdnpdappnodeeth_data"]
+      }
+    ]
+  }),
+  fullBackupStatus: async () => mockFullBackupStatus(),
+  nodeStatusGetByNetwork: async () => ({
+    mainnet: {
+      ec: {
+        name: "Geth",
+        state: "synced",
+        isSynced: true,
+        currentBlock: 23648945,
+        progress: 100,
+        peers: 50,
+        background: "Indexing transactions",
+        details: [
+          { label: "Latest block", value: "23,648,945, 8 s old" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Sync position", value: "23,648,945 of 23,648,945" },
+          { label: "Package status report", value: "Yes" }
+        ]
+      },
+      cc: {
+        name: "Nimbus",
+        state: "synced",
+        isSynced: true,
+        currentBlock: 12875373,
+        progress: 100,
+        peers: 40,
+        details: [
+          { label: "Head slot", value: "12,875,373" },
+          { label: "Current slot", value: "12,875,374" },
+          { label: "Slots behind", value: "1" },
+          { label: "Reports syncing", value: "No" },
+          { label: "Optimistic", value: "No" },
+          { label: "Execution client online", value: "Yes" }
+        ]
+      }
+    },
+    gnosis: {
+      ec: {
+        name: "Nethermind",
+        state: "syncing",
+        isSynced: false,
+        currentBlock: 0,
+        progress: 43,
+        peers: 25,
+        phase: "Downloading state",
+        phaseProgress: 43,
+        etaSeconds: 9000,
+        details: [
+          { label: "Latest block", value: "Genesis" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Sync position", value: "0 of 42,515,307" },
+          { label: "Package status report", value: "Yes" }
+        ]
+      },
+      cc: {
+        name: "Teku",
+        state: "waiting",
+        isSynced: false,
+        currentBlock: 18375221,
+        progress: 0,
+        peers: 60,
+        phase: "Waiting for the execution client to sync",
+        phaseProgress: null
+      }
+    },
+    hoodi: {
+      ec: {
+        name: "besu",
+        state: "syncing",
+        isSynced: false,
+        currentBlock: 1480848,
+        progress: 0,
+        peers: 30,
+        phase: "Healing state",
+        phaseProgress: null,
+        behind: { unit: "blocks", seconds: 273600, count: 22800, approximate: true },
+        details: [
+          { label: "Latest block", value: "1,480,848, 3 d 4 h old" },
+          { label: "Reports syncing", value: "No" },
+          { label: "Package status report", value: "Yes" }
+        ]
+      },
+      cc: {
+        name: "Prysm",
+        state: "syncing",
+        isSynced: false,
+        currentBlock: 1592925,
+        progress: 62,
+        peers: 20,
+        phase: "Syncing the beacon chain",
+        phaseProgress: 62,
+        behind: { count: 3200, unit: "slots", seconds: 38400 },
+        etaSeconds: 1500,
+        details: [
+          { label: "Head slot", value: "1,592,925" },
+          { label: "Current slot", value: "1,596,125" },
+          { label: "Slots behind", value: "3,200" },
+          { label: "Reports syncing", value: "Yes" },
+          { label: "Optimistic", value: "No" }
+        ]
+      }
+    },
+    sepolia: {
+      ec: { error: "Connection refused", reason: "starting", phase: "Downloading snapshot", phaseProgress: 37 },
+      cc: {
+        name: "Lighthouse",
+        state: "stalled",
+        isSynced: false,
+        currentBlock: 9100000,
+        progress: 0,
+        peers: 0,
+        phase: "No peers",
+        phaseProgress: null,
+        issues: ["No peers"]
+      }
+    }
+  }),
   changeIpfsTimeout: async () => {},
   cleanCache: async () => {},
   cleanDb: async () => {},
   copyFileToDockerContainer: async () => {},
   diagnose: async () => [],
   getHostUptime: async () => "1 week, 1 day, 5 hours, 10 minutes",
+  hostOsEndOfLifeGet: async () => null,
   ipfsTest: async () => {},
   ipPublicGet: async () => ({
     publicIp: "85.84.83.82"
@@ -224,8 +392,10 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
   ipfsClientTargetSet: async () => {},
   ipfsClientTargetGet: async () => ({
     ipfsClientTarget: IpfsClientTarget.remote,
-    ipfsGateway: "https://ipfs-gateway.dappnode.net"
+    ipfsGateway: ["https://ipfs-gateway.dappnode.net"]
   }),
+  mirrorProviderGet: async () => ({ enabled: false }),
+  mirrorProviderSet: async () => {},
   enableEthicalMetrics: async () => {},
   getEthicalMetricsConfig: async () => ({
     mail: "@example.com",
@@ -411,6 +581,12 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
       gnosis: "prysm-gnosis.dnp.dappnode.eth"
     };
   },
+  executionClientsGetByNetworks: async () => {
+    return {
+      mainnet: "geth.dnp.dappnode.eth",
+      gnosis: "nethermind-xdai.dnp.dappnode.eth"
+    };
+  },
   premiumBeaconBackupActivate: async () => {},
   premiumBeaconBackupDeactivate: async () => {},
   premiumBeaconBackupStatus: async (): Promise<Record<string, BeaconBackupNetworkStatus>> => {
@@ -433,7 +609,51 @@ export const otherCalls: Omit<Routes, keyof typeof namedSpacedCalls> = {
     mainnet: { validators: ["0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"] },
     hoodi: { validators: [] },
     gnosis: null
-  })
+  }),
+
+  validatorsDataByNetwork: async () => ({
+    mainnet: {
+      active: { validators: ["0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"] },
+      attesting: { validators: ["0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"] },
+      balances: {
+        balances: {
+          "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef": "32000000000"
+        }
+      }
+    },
+    hoodi: {
+      active: { validators: [] },
+      attesting: { validators: [] },
+      balances: { balances: {} }
+    },
+    gnosis: {
+      active: null,
+      attesting: null,
+      balances: null
+    }
+  }),
+
+  signerByNetworkGet: async () => ({
+    mainnet: {
+      isInstalled: true,
+      brainRunning: true
+    },
+    hoodi: {
+      isInstalled: true,
+      brainRunning: false
+    },
+    gnosis: {
+      isInstalled: false,
+      brainRunning: false
+    }
+  }),
+  disableHostScriptsGet: async () => false,
+  uiTelemetryConsentGet: async () => true,
+  uiTelemetryConsentSet: async () => {},
+  mcpApiKeyGet: async () => ({ hasApiKey: false, mutatingToolsEnabled: false }),
+  mcpApiKeyGenerate: async () => ({ apiKey: "mock-mcp-api-key" }),
+  mcpApiKeyRemove: async () => ({ ok: true }),
+  mcpMutatingToolsSet: async ({ enabled }) => ({ enabled })
 };
 
 export const calls: Routes = {

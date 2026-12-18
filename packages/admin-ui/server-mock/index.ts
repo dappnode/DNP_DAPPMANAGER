@@ -48,6 +48,10 @@ startHttpApi({
     downloadUserActionLogs: () => {},
     env: () => {},
     fileDownload: () => {},
+    fullBackupCreate: () => {},
+    fullBackupInspect: () => {},
+    fullBackupPendingDownload: () => {},
+    fullBackupRestore: () => {},
     globalEnvs: () => {},
     packageManifest: () => {},
     metrics: () => {},
@@ -69,5 +73,6 @@ startHttpApi({
   subscriptionsLogger,
   eventBus,
   isNewDappmanagerVersion: () => false,
+  getIpfsFileBytes: async () => new Uint8Array(),
   adminPasswordDb: new AdminPasswordDb(params)
 });

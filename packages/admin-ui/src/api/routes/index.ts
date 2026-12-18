@@ -1,6 +1,7 @@
 import { IApiRoutes } from "api/interface";
 import { apiUrls } from "params";
 import { urlJoin } from "utils/url";
+import { fetchAuthPost } from "api/auth";
 
 export const apiRoutes: IApiRoutes = {
   fileDownloadUrl({ containerName, path }) {
@@ -22,6 +23,22 @@ export const apiRoutes: IApiRoutes = {
 
   containerLogsUrl({ containerName }) {
     return urlJoin(apiUrls.containerLogs, containerName);
+  },
+
+  async createFullBackup(data) {
+    return await fetchAuthPost(apiUrls.fullBackup, data);
+  },
+
+  fullBackupPendingUrl({ fileName }) {
+    return urlJoin(apiUrls.fullBackupPending, encodeURIComponent(fileName));
+  },
+
+  async inspectFullBackup(data) {
+    return await fetchAuthPost(apiUrls.fullBackupInspect, data);
+  },
+
+  async restoreFullBackup(data) {
+    return await fetchAuthPost(apiUrls.fullBackupRestore, data);
   },
 
   async uploadFile(file, onProgress) {

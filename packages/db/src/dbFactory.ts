@@ -13,9 +13,17 @@ export const dbMain = dbFactory(params.DB_MAIN_PATH);
  * and may be deleted by the user if necessary
  */
 export const dbCache = dbFactory(params.DB_CACHE_PATH);
+/**
+ * Stores Nexus-specific data. Kept separate from dbCache so user chat history
+ * is not affected by generic cache cleanup.
+ */
+export const dbNexus = dbFactory(params.DB_NEXUS_PATH);
 
 export function dbFactory(dbPath: string): {
-  staticKey: <T>(key: string, defaultValue: T) => { get: () => T; set: (value: T) => void };
+  staticKey: <T>(
+    key: string,
+    defaultValue: T
+  ) => { get: () => T; has: () => boolean; set: (value: T) => void; remove: () => void };
   indexedByKey: <V, K>({
     rootKey,
     getKey,
@@ -31,6 +39,8 @@ export function dbFactory(dbPath: string): {
     remove: (keyArg: K) => void;
   };
   clearDb: () => void;
+  readAll: () => Record<string, unknown>;
+  writeKeys: (values: Record<string, unknown>) => void;
 } {
   // Define dbPath and make sure it exists (mkdir -p)
   validatePath(dbPath);
@@ -45,16 +55,38 @@ export function dbFactory(dbPath: string): {
     jsonFileDb.write({});
   }
 
+  /** Raw snapshot of every key, e.g. for full backups. Returns a fresh object */
+  function readAll(): Record<string, unknown> {
+    return structuredClone(jsonFileDb.read());
+  }
+
+  /**
+   * Write several raw keys at once, keeping the others. Bypasses setter side
+   * effects such as global env propagation: callers must refresh them
+   */
+  function writeKeys(values: Record<string, unknown>): void {
+    jsonFileDb.write({ ...jsonFileDb.read(), ...values });
+  }
+
   /**
    * Factory methods
    */
 
-  function staticKey<T>(key: string, defaultValue: T): { get: () => T; set: (value: T) => void } {
+  function staticKey<T>(
+    key: string,
+    defaultValue: T
+  ): { get: () => T; has: () => boolean; set: (value: T) => void; remove: () => void } {
     return {
       get: (): T => jsonFileDb.read()[key] ?? defaultValue,
+      has: (): boolean => Object.prototype.hasOwnProperty.call(jsonFileDb.read(), key),
       set: (newValue: T): void => {
         const all = jsonFileDb.read();
         all[key] = newValue;
+        jsonFileDb.write(all);
+      },
+      remove: (): void => {
+        const all = jsonFileDb.read();
+        delete all[key];
         jsonFileDb.write(all);
       }
     };
@@ -119,6 +151,8 @@ export function dbFactory(dbPath: string): {
   return {
     staticKey,
     indexedByKey,
-    clearDb
+    clearDb,
+    readAll,
+    writeKeys
   };
 }

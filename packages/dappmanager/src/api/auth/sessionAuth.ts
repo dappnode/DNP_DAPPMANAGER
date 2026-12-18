@@ -1,5 +1,6 @@
 import { Request } from "express";
 import { PlainTextFileDb } from "@dappnode/utils";
+import * as db from "@dappnode/db";
 import { getRandomAlphanumericToken } from "./token.js";
 import { wrapHandler } from "../utils.js";
 import { SessionData, SessionsManager } from "../sessions/index.js";
@@ -13,6 +14,7 @@ import {
   WrongCredentialsError
 } from "./errors.js";
 import { AdminPasswordDb } from "./adminPasswordDb.js";
+import { verifyMcpApiKey } from "./mcpApiKeyHash.js";
 
 // Password & sessions auth
 // ========================
@@ -33,6 +35,48 @@ export interface AuthPasswordSessionParams {
 }
 
 const recoveryTokenLength = 20;
+const maxAuthHeaderLength = 8192;
+
+function isAsciiWhitespace(char: string): boolean {
+  const code = char.charCodeAt(0);
+  return code === 9 || code === 10 || code === 11 || code === 12 || code === 13 || code === 32;
+}
+
+function containsAsciiWhitespace(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (isAsciiWhitespace(value[i])) return true;
+  }
+  return false;
+}
+
+export function parseMcpBearerToken(authHeader: string | undefined): string | null {
+  if (!authHeader || authHeader.length > maxAuthHeaderLength) return null;
+
+  const schemeEnd = authHeader.indexOf(" ");
+  const tabSchemeEnd = authHeader.indexOf("\t");
+  const firstSeparator =
+    schemeEnd === -1 ? tabSchemeEnd : tabSchemeEnd === -1 ? schemeEnd : Math.min(schemeEnd, tabSchemeEnd);
+  if (firstSeparator <= 0) return null;
+
+  if (authHeader.slice(0, firstSeparator).toLowerCase() !== "bearer") return null;
+
+  let tokenStart = firstSeparator;
+  while (tokenStart < authHeader.length && isAsciiWhitespace(authHeader[tokenStart])) tokenStart++;
+  if (tokenStart === authHeader.length) return null;
+
+  const token = authHeader.slice(tokenStart);
+  if (containsAsciiWhitespace(token)) return null;
+  return token;
+}
+
+/**
+ * Read a credential from the JSON request body. `req.body` is undefined if
+ * the request had no body, and its fields can hold any JSON value
+ */
+function readBodyString(req: Request, field: string): string | undefined {
+  const value: unknown = req.body?.[field];
+  return typeof value === "string" ? value : undefined;
+}
 
 export class AuthPasswordSession {
   sessions: SessionsManager;
@@ -60,6 +104,16 @@ export class AuthPasswordSession {
    * - Some user registered invalid session >> NotLoggedInError
    * - Some user registered no cookie in req >> NotLoggedInNoCookieError
    */
+  private isMcpApiKeyValid(req: Request): boolean {
+    const configuredValue = db.mcpApiKey.get();
+    if (!configuredValue) return false;
+
+    const providedKey = parseMcpBearerToken(req.headers.authorization);
+    if (!providedKey) return false;
+
+    return verifyMcpApiKey(providedKey, configuredValue);
+  }
+
   private assertOnlyAdmin(req: Request): SessionData {
     if (!this.adminPasswordDb.hasSomePassword()) throw new NotRegisteredError();
 
@@ -74,7 +128,7 @@ export class AuthPasswordSession {
         throw new NotLoggedInError();
       }
     } else {
-      // Sanity check for cookie existance
+      // Sanity check for cookie existence
       if (req.cookies) throw new NotLoggedInError();
       else throw new NotLoggedInNoCookieError();
     }
@@ -90,8 +144,8 @@ export class AuthPasswordSession {
    * - To be able to use this method call recoverAdminPassword()
    */
   registerAdmin = wrapHandler((req, res) => {
-    const username = req.body.username;
-    const password = req.body.password;
+    const username = readBodyString(req, "username");
+    const password = readBodyString(req, "password");
 
     if (!username || !password) throw new MissingCredentialsError();
     if (this.adminPasswordDb.hasSomePassword()) throw new AlreadyRegisteredError();
@@ -117,13 +171,16 @@ export class AuthPasswordSession {
    * - Any admin user can change its password
    */
   changeAdminPassword = wrapHandler((req, res) => {
-    const prevPassword = req.body.password;
-    const newPassword = req.body.newPassword;
+    const prevPassword = readBodyString(req, "password");
+    const newPassword = readBodyString(req, "newPassword");
 
     if (!prevPassword || !newPassword) throw new MissingCredentialsError();
 
     const sessionData = this.assertOnlyAdmin(req);
     const username = sessionData.username;
+
+    // Require the current password so a hijacked or forged session request cannot take over the account
+    this.assertPassword(username, prevPassword);
 
     this.adminPasswordDb.setPassword(username, newPassword);
 
@@ -138,8 +195,9 @@ export class AuthPasswordSession {
    */
   recoverAdminPassword = wrapHandler((req, res) => {
     const recoveryToken = this.recoveryDb.read();
-    if (!req.body.token) throw new MissingCredentialsError();
-    if (req.body.token !== recoveryToken) throw new WrongCredentialsError();
+    const token = readBodyString(req, "token");
+    if (!token) throw new MissingCredentialsError();
+    if (token !== recoveryToken) throw new WrongCredentialsError();
 
     this.adminPasswordDb.removeAllPasswords();
 
@@ -168,9 +226,10 @@ export class AuthPasswordSession {
    *   when the device gets removed and admin status revoked
    */
   loginAdmin = wrapHandler((req, res) => {
-    const username = req.body.username;
-    const password = req.body.password;
+    const username = readBodyString(req, "username");
+    const password = readBodyString(req, "password");
 
+    if (!username || !password) throw new MissingCredentialsError();
     this.assertPassword(username, password);
 
     this.sessions.setSession(req, { isAdmin: true, username });
@@ -187,9 +246,38 @@ export class AuthPasswordSession {
   });
 
   /**
-   * Middleware to protect routes only for admin sessions
+   * Middleware for sensitive actions, such as exporting a full backup with
+   * every secret: requires an admin session AND the admin to re-enter their
+   * password as `adminPassword` in the JSON body.
+   */
+  onlyAdminWithPasswordConfirmation = wrapHandler((req, _, next) => {
+    const sessionData = this.assertOnlyAdmin(req);
+    const password = req.body?.adminPassword;
+    if (typeof password !== "string") throw new MissingCredentialsError();
+    this.assertPassword(sessionData.username, password);
+    next();
+  });
+
+  /**
+   * Middleware to protect routes only for admin browser sessions.
    */
   onlyAdmin = wrapHandler((req, _, next) => {
+    this.assertOnlyAdmin(req);
+    next();
+  });
+
+  /**
+   * Middleware for routes that intentionally accept either an admin session
+   * cookie or the scoped MCP bearer key.
+   *
+   * Keep this opt-in: the MCP key is for MCP-compatible agent endpoints, not a
+   * replacement for the full admin session across every HTTP/RPC route.
+   */
+  onlyAdminOrMcpApiKey = wrapHandler((req, _, next) => {
+    if (this.isMcpApiKeyValid(req)) {
+      next();
+      return;
+    }
     this.assertOnlyAdmin(req);
     next();
   });

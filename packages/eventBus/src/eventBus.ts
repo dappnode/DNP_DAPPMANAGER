@@ -1,16 +1,8 @@
 import { EventEmitter } from "events";
 import { mapValues } from "lodash-es";
-import {
-  ChainData,
-  InstalledPackageData,
-  ProgressLog,
-  UserActionLog,
-  PackageNotification,
-  DirectoryItem
-} from "@dappnode/types";
+import { InstalledPackageData, ProgressLog, UserActionLog, PackageNotification, DirectoryItem } from "@dappnode/types";
 
 interface EventTypes {
-  chainData: ChainData[];
   directory: DirectoryItem[];
   registry: DirectoryItem[];
   logUi: ProgressLog;
@@ -22,7 +14,6 @@ interface EventTypes {
   telegramStatusChanged: void;
   initializedDb: void;
   requestAutoUpdateData: void;
-  requestChainData: void;
   requestDevices: void;
   requestPackages: void;
   requestSystemInfo: void;
@@ -37,7 +28,6 @@ interface EventTypes {
 }
 
 const eventBusData: { [P in keyof EventTypes]: Record<string, never> } = {
-  chainData: {},
   directory: {},
   registry: {},
   logUi: {},
@@ -49,7 +39,6 @@ const eventBusData: { [P in keyof EventTypes]: Record<string, never> } = {
   telegramStatusChanged: {},
   initializedDb: {},
   requestAutoUpdateData: {},
-  requestChainData: {},
   requestDevices: {},
   requestPackages: {},
   requestSystemInfo: {},

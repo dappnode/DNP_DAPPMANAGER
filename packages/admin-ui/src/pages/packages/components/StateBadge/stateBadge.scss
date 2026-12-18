@@ -27,10 +27,13 @@
     border-radius: 0 !important;
     font-size: 100% !important;
     color: transparent;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 }
 
-.state-badge-container,
 .state-badge-dnp {
   // Make the background colors softer, stock are too strong
   opacity: 0.85;

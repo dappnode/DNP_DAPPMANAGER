@@ -18,11 +18,11 @@ export const subPaths = {
   update: "update",
   ipfs: "ipfs",
   peers: "add-ipfs-peer", // Mantain it for backwards compatibility with the previous IFPS peer links
-  power: "power",
   profile: "profile",
   advanced: "advanced",
-  hardware: "hardware",
-  app: "app"
+  host: "host",
+  app: "app",
+  backup: "backup"
 };
 
 // Computed paths

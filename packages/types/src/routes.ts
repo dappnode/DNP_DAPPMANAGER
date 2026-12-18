@@ -1,9 +1,9 @@
 import {
   AutoUpdateDataView,
-  ChainData,
   VpnDeviceCredentials,
   VpnDevice,
   HostDiagnoseItem,
+  HostOsEndOfLife,
   EthicalMetricsConfig,
   CoreUpdateData,
   DirectoryItem,
@@ -42,7 +42,7 @@ import {
   InstalledPackageData
 } from "./calls.js";
 import { PackageEnvs } from "./compose.js";
-import { PackageBackup } from "./manifest.js";
+import { PackageBackup, Manifest } from "./manifest.js";
 import {
   CustomEndpoint,
   GatusEndpoint,
@@ -56,6 +56,13 @@ import { TrustedReleaseKey } from "./pkg.js";
 import { OptimismConfigSet, OptimismConfigGet } from "./rollups.js";
 import { Network, StakerConfigGet, StakerConfigSet } from "./stakers.js";
 import { BeaconBackupActivationParams, BeaconBackupNetworkStatus } from "./beaconBackup.js";
+import { FullBackupInfo, FullBackupPendingBackup, FullBackupRestoreStatus, FullBackupStatus } from "./fullBackup.js";
+import {
+  DashboardSupportedNetwork,
+  NodeStatusByNetwork,
+  SignerStatus,
+  ValidatorsNetworkData
+} from "./stakingDashboard.js";
 
 export interface Routes {
   /**
@@ -67,8 +74,9 @@ export interface Routes {
    * Edits the auto-update settings
    * @param id = "my-packages", "system-packages" or "bitcoin.dnp.dappnode.eth"
    * @param enabled Auto update is enabled for ID
+   * @param applyToAll Clear package overrides when editing "my-packages"
    */
-  autoUpdateSettingsEdit: (kwargs: { id: string; enabled: boolean }) => Promise<void>;
+  autoUpdateSettingsEdit: (kwargs: { id: string; enabled: boolean; applyToAll?: boolean }) => Promise<void>;
 
   /**
    * Generates a backup of a package and sends it to the client for download.
@@ -83,10 +91,42 @@ export interface Routes {
   backupRestore: (kwargs: { dnpName: string; backup: PackageBackup[]; fileId: string }) => Promise<void>;
 
   /**
-   * Returns chain data for all installed packages declared as chains
-   * Result is cached for 5 seconds across all consumers
+   * Returns what a full backup of this DAppNode would contain: every installed
+   * package and whether its non-reproducible data is covered by manifest
+   * `backup` paths. The backup itself is created with POST /full-backup,
+   * which requires the admin password.
    */
-  chainDataGet(): Promise<ChainData[]>;
+  fullBackupInfo: () => Promise<FullBackupInfo>;
+
+  /**
+   * Status of the current or last full backup restore. The restore itself is
+   * started with POST /full-backup/restore, which requires the admin password
+   */
+  fullBackupRestoreStatus: () => Promise<FullBackupRestoreStatus>;
+
+  /**
+   * Backups kept on this node because they removed validator keys from it.
+   * Each one is downloaded with GET /full-backup/pending/:fileName
+   */
+  fullBackupPendingGet: () => Promise<FullBackupPendingBackup[]>;
+
+  /**
+   * Deletes the copy of a backup kept on this node. Only once the admin has
+   * saved the file: it may be the only copy of the validator keys in it
+   */
+  fullBackupPendingDiscard: (kwargs: { fileName: string }) => Promise<void>;
+
+  /**
+   * Deletes a backup uploaded to restore it. Uploads are kept so a mistyped
+   * password can be retried, and are otherwise deleted after 30 minutes
+   */
+  fullBackupUploadDiscard: (kwargs: { fileId: string }) => Promise<void>;
+
+  /**
+   * Whether a full backup is being created and how the last one ended, for
+   * when the response of POST /full-backup was lost
+   */
+  fullBackupStatus: () => Promise<FullBackupStatus>;
 
   /**
    * Used to test different IPFS timeout parameters live from the ADMIN UI.
@@ -138,6 +178,14 @@ export interface Routes {
    * @param network Network to get the consensus client for
    */
   consensusClientsGetByNetworks: (kwargs: {
+    networks: Network[];
+  }) => Promise<Partial<Record<Network, string | null | undefined>>>;
+
+  /**
+   * Returns the execution client for a given network
+   * @param network Network to get the execution client for
+   */
+  executionClientsGetByNetworks: (kwargs: {
     networks: Network[];
   }) => Promise<Partial<Record<Network, string | null | undefined>>>;
 
@@ -225,6 +273,11 @@ export interface Routes {
   disableEthicalMetrics: () => Promise<void>;
 
   /**
+   * Returns true if host scripts are disabled
+   */
+  disableHostScriptsGet: () => Promise<boolean>;
+
+  /**
    * Returns current core version in string if core was installed, else returns empty string
    */
   getCoreVersion: () => Promise<string>;
@@ -261,6 +314,11 @@ export interface Routes {
     notificationPayload: NotificationPayload;
     subscriptionEndpoint?: string;
   }): Promise<void>;
+
+  /**
+   * Returns the node status for the given networks
+   */
+  nodeStatusGetByNetwork(kwargs: { networks: DashboardSupportedNetwork[] }): Promise<NodeStatusByNetwork>;
 
   /**
    * Get all the notifications
@@ -369,6 +427,11 @@ export interface Routes {
    */
   getHostUptime: () => Promise<string>;
 
+  /**
+   * Returns the host OS release if it no longer receives security updates, null otherwise
+   */
+  hostOsEndOfLifeGet: () => Promise<HostOsEndOfLife | null>;
+
   /** HTTPs Portal: add the PWA mapping */
   httpsPortalPwaMappingAdd(): Promise<void>;
   /** HTTPs Portal: map a subdomain */
@@ -396,6 +459,16 @@ export interface Routes {
    * Gets the Ipfs client target
    */
   ipfsClientTargetGet(): Promise<IpfsRepository>;
+
+  /**
+   * Gets the mirror content provider enabled status
+   */
+  mirrorProviderGet(): Promise<{ enabled: boolean }>;
+
+  /**
+   * Enables or disables the mirror content provider
+   */
+  mirrorProviderSet(kwargs: { enabled: boolean }): Promise<void>;
 
   /**
    * Returns the keystores imported for the given networks.
@@ -499,8 +572,54 @@ export interface Routes {
       BYPASS_RESOLVER?: boolean;
       BYPASS_CORE_RESTRICTION?: boolean;
       BYPASS_SIGNED_RESTRICTION?: boolean;
+      /**
+       * Create the requested package's containers without starting them.
+       * Dependencies still start. Used by full backup restore to write the
+       * package's data before its first start
+       */
+      INSTALL_STOPPED?: boolean;
     };
   }) => Promise<void>;
+
+  /**
+   * Installs a DAppNode Package locally for development, without IPFS.
+   * The package image must already have been uploaded as a `docker save` tarball
+   * via the `/upload` endpoint, which returns a `fileId`. That `imageFileId` is
+   * resolved here to the host file path and loaded into Docker.
+   * The package is tagged as a custom package and shown under the "My custom packages" tab.
+   * @param manifest Package manifest (dappnode_package.json content)
+   * @param compose Package docker-compose.yml content (as a YAML string)
+   * @param imageFileId File ID returned by `/upload` for the `docker save` tarball
+   * @param setupWizard Optional setup-wizard.yml content (as a YAML string)
+   */
+  packageInstallDev: (kwargs: {
+    manifest: Manifest;
+    compose: string;
+    imageFileId: string;
+    setupWizard?: string;
+  }) => Promise<void>;
+
+  /**
+   * Get whether an MCP API bearer key has been generated, plus the external
+   * MCP mutating-tools setting. The raw key is only returned when generated.
+   */
+  mcpApiKeyGet: () => Promise<{ hasApiKey: boolean; mutatingToolsEnabled: boolean }>;
+
+  /**
+   * Generate a new MCP API bearer key. Invalidates any previously generated key.
+   */
+  mcpApiKeyGenerate: () => Promise<{ apiKey: string }>;
+
+  /**
+   * Remove the in-app MCP API bearer key. Bearer auth is disabled until the
+   * admin generates a new key.
+   */
+  mcpApiKeyRemove: () => Promise<{ ok: true }>;
+
+  /**
+   * Enable or disable mutating tools for external MCP clients.
+   */
+  mcpMutatingToolsSet: (kwargs: { enabled: boolean }) => Promise<{ enabled: boolean }>;
 
   /**
    * Get package detail information
@@ -703,9 +822,11 @@ export interface Routes {
   /** Add a release key to trusted keys db */
   releaseTrustedKeyAdd(newTrustedKey: TrustedReleaseKey): Promise<void>;
   /** List all keys from trusted keys db */
-  releaseTrustedKeyList(): Promise<TrustedReleaseKey[]>;
+  releaseTrustedKeyList(): Promise<{ keys: TrustedReleaseKey[]; isDefault: boolean }>;
   /** Remove a release key from trusted keys db, by name */
-  releaseTrustedKeyRemove(keyName: string): Promise<void>;
+  releaseTrustedKeyRemove(keyName: string, dnpNameSuffix?: string): Promise<void>;
+  /** Delete the saved trusted keys list and restore defaults */
+  releaseTrustedKeyReset(): Promise<void>;
 
   /**
    * Returns weather or not should show the smooth modal
@@ -741,6 +862,16 @@ export interface Routes {
   telegramStatusSet: (kwarg: { telegramStatus: boolean }) => Promise<void>;
 
   /**
+   * Gets UI telemetry consent status
+   */
+  uiTelemetryConsentGet: () => Promise<boolean>;
+
+  /**
+   * Sets UI telemetry consent status
+   */
+  uiTelemetryConsentSet: (kwargs: { enabled: boolean }) => Promise<void>;
+
+  /**
    * Get telegram configuration: token and user ID
    */
   telegramConfigGet: () => Promise<{
@@ -757,6 +888,11 @@ export interface Routes {
    * Updates and upgrades the host machine
    */
   updateUpgrade: () => Promise<string>;
+
+  /**
+   * Returns the signer status of the provided networks
+   */
+  signerByNetworkGet: (kwargs: { networks: Network[] }) => Promise<Partial<Record<Network, SignerStatus>>>;
 
   /**
    * Return the current SSH port from sshd
@@ -797,6 +933,15 @@ export interface Routes {
   }): Promise<Partial<Record<Network, { validators: string[]; beaconError?: Error } | null>>>;
 
   /**
+   * Combined endpoint: returns active validators, attesting validators, and balances
+   * in a single call per network, minimizing beacon chain API requests.
+   * @param networks List of networks
+   */
+  validatorsDataByNetwork: (kwargs: {
+    networks: Network[];
+  }) => Promise<Partial<Record<Network, ValidatorsNetworkData>>>;
+
+  /**
    * Removes a docker volume by name
    * @param name Full volume name: "bitcoindnpdappnodeeth_bitcoin_data"
    */
@@ -827,6 +972,9 @@ export interface Routes {
   /** Get credentials for a single Wireguard device */
   wireguardDeviceGet(device: string): Promise<WireguardDeviceCredentials>;
 
+  /** Get a remote or local config for a single Wireguard device */
+  wireguardDeviceConfigGet(options: { device: string; isLocal: boolean }): Promise<string>;
+
   /** Get URLs to a single Wireguard credentials */
   wireguardDevicesGet(): Promise<string[]>;
 }
@@ -844,7 +992,12 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   autoUpdateSettingsEdit: {},
   backupGet: {},
   backupRestore: {},
-  chainDataGet: {},
+  fullBackupInfo: {},
+  fullBackupRestoreStatus: {},
+  fullBackupPendingGet: {},
+  fullBackupPendingDiscard: { log: true },
+  fullBackupUploadDiscard: { log: true },
+  fullBackupStatus: {},
   changeIpfsTimeout: {},
   cleanCache: {},
   cleanDb: {},
@@ -852,6 +1005,7 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   stakerConfigGet: {},
   stakerConfigSet: { log: true },
   consensusClientsGetByNetworks: {},
+  executionClientsGetByNetworks: {},
   dappnodeWebNameSet: { log: true },
   deviceAdd: { log: true },
   deviceAdminToggle: { log: true },
@@ -868,10 +1022,12 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   getCoreVersion: {},
   getEthicalMetricsConfig: { log: true },
   disableEthicalMetrics: { log: true },
+  disableHostScriptsGet: {},
   fetchCoreUpdateData: {},
   fetchDirectory: {},
   fetchRegistry: {},
   fetchDnpRequest: {},
+  nodeStatusGetByNetwork: {},
   notificationsSendCustom: {},
   notificationsGetAll: {},
   notificationsGetBanner: {},
@@ -890,6 +1046,7 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   notificationsSendSubTest: {},
   getUserActionLogs: {},
   getHostUptime: {},
+  hostOsEndOfLifeGet: {},
   httpsPortalPwaMappingAdd: { log: true },
   httpsPortalMappingAdd: { log: true },
   httpsPortalMappingRemove: { log: true },
@@ -899,6 +1056,8 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   ipfsTest: {},
   ipfsClientTargetSet: {},
   ipfsClientTargetGet: {},
+  mirrorProviderGet: {},
+  mirrorProviderSet: {},
   keystoresGetByNetwork: { log: true },
   localProxyingEnableDisable: { log: true },
   localProxyingStatusGet: {},
@@ -914,6 +1073,11 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   optimismConfigGet: {},
   optimismConfigSet: { log: true },
   packageInstall: { log: true },
+  packageInstallDev: { log: true },
+  mcpApiKeyGet: {},
+  mcpApiKeyGenerate: {},
+  mcpApiKeyRemove: { log: true },
+  mcpMutatingToolsSet: { log: true },
   packageGet: {},
   packagesGet: {},
   packageGettingStartedToggle: {},
@@ -932,22 +1096,24 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   portsUpnpStatusGet: {},
   portsApiStatusGet: {},
   premiumPkgStatus: {},
-  premiumSetLicenseKey: { log: true },
-  premiumGetLicenseKey: { log: true },
+  premiumSetLicenseKey: {},
+  premiumGetLicenseKey: {},
   premiumActivateLicense: { log: true },
   premiumDeactivateLicense: { log: true },
-  premiumIsLicenseActive: { log: true },
+  premiumIsLicenseActive: {},
   premiumBeaconBackupActivate: { log: true },
   premiumBeaconBackupDeactivate: { log: true },
-  premiumBeaconBackupStatus: { log: true },
+  premiumBeaconBackupStatus: {},
   pwaUrlGet: {},
   pwaRequirementsGet: {},
   rebootHost: { log: true },
   releaseTrustedKeyAdd: { log: true },
   releaseTrustedKeyList: {},
   releaseTrustedKeyRemove: { log: true },
+  releaseTrustedKeyReset: { log: true },
   setShouldShownSmooth: {},
   getShouldShowSmooth: {},
+  signerByNetworkGet: {},
   setStaticIp: { log: true },
   statsCpuGet: {},
   statsDiskGet: {},
@@ -961,10 +1127,13 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   telegramStatusSet: { log: true },
   telegramConfigGet: {},
   telegramConfigSet: { log: true },
+  uiTelemetryConsentGet: {},
+  uiTelemetryConsentSet: { log: true },
   updateUpgrade: { log: true },
   natRenewalEnable: {},
   natRenewalIsEnabled: {},
-  validatorsFilterActiveByNetwork: { log: true },
+  validatorsFilterActiveByNetwork: {},
+  validatorsDataByNetwork: {},
   volumeRemove: { log: true },
   volumesGet: {},
   ipPublicGet: {},
@@ -973,6 +1142,7 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   wireguardDeviceAdd: { log: true },
   wireguardDeviceRemove: { log: true },
   wireguardDeviceGet: {},
+  wireguardDeviceConfigGet: {},
   wireguardDevicesGet: {}
 };
 

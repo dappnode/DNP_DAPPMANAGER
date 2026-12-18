@@ -1,3 +1,4 @@
+import { NodesDeclaration } from "./nodes.js";
 import { NotificationsConfig } from "./notifications.js";
 import { SetupSchema, SetupTarget, SetupUiJson, SetupWizard } from "./setupWizard.js";
 
@@ -49,9 +50,11 @@ export interface Manifest {
   };
   globalEnvs?:
     | {
-        all?: boolean;
+        /** Legacy form: true injects the global env file into every service. */
+        all: boolean;
       }
     | {
+        /** Short names such as PUBLIC_IP; DAPPMANAGER adds _DAPPNODE_GLOBAL_. */
         envs: string[];
         services: string[];
       }[];
@@ -97,18 +100,30 @@ export interface Manifest {
 
   // Network metadata
   exposable?: ExposableServiceManifestInfo[];
+  /** Disable UPnP for all ports (true) or selected host ports, for both TCP and UDP. */
+  upnpDisable?: boolean | number[];
 
   // setupWizard for compacted manifests in core packages
   setupWizard?: SetupWizard;
 
   // notifications
   notifications?: NotificationsConfig;
+
+  /** Nodes this package runs, keyed by compose service name */
+  nodes?: NodesDeclaration;
 }
+
+/** Where upstream bump tooling looks for new versions; `docker` when omitted. */
+export type UpstreamProvider = "docker" | "github" | "docker_tags";
 
 export interface UpstreamItem {
   repo: string;
   version: string;
   arg: string;
+  /** Version source for upstream bumps; ignored at install. */
+  provider?: UpstreamProvider;
+  /** Regex selecting release tags; capture group 1 (or the match) is the version. Ignored at install. */
+  tagPattern?: string;
 }
 
 // Metrics

@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
+import { getDnpInstalled } from "services/dnpInstalled/selectors";
 import { getNewFeatureIds } from "services/dappnodeStatus/selectors";
 import { api } from "api";
 // Components
@@ -15,6 +17,7 @@ import { NewFeatureId } from "@dappnode/types";
 // styles
 import "./welcome.scss";
 import EnableNotifications from "./features/EnableNotifications";
+import EnableUiTelemetry from "./features/EnableUiTelemetry";
 
 /**
  * This internal Welcome status allows to freeze featureIds
@@ -36,12 +39,18 @@ function getRouteIdComponent(routeId: NewFeatureId): React.FC<RouteProps> | unde
   switch (routeId) {
     case "system-auto-updates":
       return (props: RouteProps) => <SystemAutoUpdates {...props} />;
+
     case "change-host-password":
       return (props: RouteProps) => <ChangeHostPassword {...props} />;
+
     case "enable-ethical-metrics":
       return (props: RouteProps) => <EnableEthicalMetrics {...props} />;
+
     case "enable-notifications":
       return (props: RouteProps) => <EnableNotifications {...props} />;
+
+    case "enable-ui-telemetry":
+      return (props: RouteProps) => <EnableUiTelemetry {...props} />;
     default:
       return undefined;
   }
@@ -54,6 +63,10 @@ function getRouteIdComponent(routeId: NewFeatureId): React.FC<RouteProps> | unde
  */
 export default function Welcome() {
   const featureIds = useSelector(getNewFeatureIds);
+  const dnpInstalled = useSelector(getDnpInstalled);
+  const navigate = useNavigate();
+  // A node with only system packages was just installed: offer restoring a backup
+  const isFreshNode = dnpInstalled.length > 0 && dnpInstalled.every((dnp) => dnp.isCore);
   const [routeN, setRouteN] = useState(0);
   const [status, setStatus] = useState<Status>("finished");
   // featureIds must be frozen during a welcome wizard flow
@@ -65,14 +78,22 @@ export default function Welcome() {
     featureId: NewFeatureId;
     render: React.FC<RouteProps>;
   }[] = [];
+
   for (const featureId of intFeatureIds) {
     const render = getRouteIdComponent(featureId);
     if (render) routes.push({ featureId, render });
   }
 
+  // Leave the wizard without marking features as seen: a clone restore brings
+  // back the backed-up node's onboarding state, otherwise it shows again later
+  function onRestore() {
+    setStatus("finished");
+    navigate("/system/backup");
+  }
+
   // Append first and last view to make the UX less abrupt
   const routesWithStartFinish = [
-    { render: (props: RouteProps) => <Start {...props} /> },
+    { render: (props: RouteProps) => <Start {...props} onRestore={isFreshNode ? onRestore : undefined} /> },
     ...routes,
     { render: (props: RouteProps) => <Finished {...props} /> }
   ];

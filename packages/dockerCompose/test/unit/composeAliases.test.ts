@@ -5,6 +5,7 @@ import { params } from "@dappnode/params";
 import fs from "fs";
 import path from "path";
 import { GlobalEnvsPrefixed, ComposeServiceNetwork } from "@dappnode/types";
+import { yamlParse } from "@dappnode/utils";
 
 describe("compose service editor", () => {
   const exampleCompose = `
@@ -190,14 +191,16 @@ services:
       dappnode.dnp.dnpName: goerli-geth.dnp.dappnode.eth
       dappnode.dnp.version: 0.4.12
     env_file:
-      - DNCORE/dnp.dappnode.global.env
+      - ${params.GLOBAL_ENVS_PATH_FOR_DNP}
 volumes:
   goerli: {}
 networks:
   dncore_network:
     external: true`;
 
-      expect(composeAfter.trim()).to.equal(composeExpected.trim());
+      // Compare parsed: the env file path is absolute, so its length (and with it how the
+      // YAML dump wraps the line) depends on where the tests run
+      expect(yamlParse(composeAfter)).to.deep.equal(yamlParse(composeExpected));
     });
 
     it("Should add selected global envs", () => {
@@ -206,7 +209,7 @@ networks:
       };
 
       const GlobalEnvsPrefixed: GlobalEnvsPrefixed = {
-        _DAPPNODE_GLOBAL_ACTIVE: "true",
+        _DAPPNODE_GLOBAL_ENVS_ACTIVE: "true",
         _DAPPNODE_GLOBAL_NO_NAT_LOOPBACK: "false"
       };
 
@@ -214,7 +217,7 @@ networks:
       composeService.setGlobalEnvs(
         [
           {
-            envs: ["ACTIVE", "NO_NAT_LOOPBACK"],
+            envs: ["ENVS_ACTIVE", "NO_NAT_LOOPBACK"],
             services: ["goerli-geth.dnp.dappnode.eth"]
           }
         ],
@@ -233,7 +236,7 @@ services:
     container_name: DAppNodePackage-goerli-geth.dnp.dappnode.eth
     environment:
       - EXTRA_OPTIONS=--http.api eth,net,web3,txpool
-      - _DAPPNODE_GLOBAL_ACTIVE=true
+      - _DAPPNODE_GLOBAL_ENVS_ACTIVE=true
       - _DAPPNODE_GLOBAL_NO_NAT_LOOPBACK=false
     image: goerli-geth.dnp.dappnode.eth:0.4.12
     logging:

@@ -4,7 +4,6 @@ import { EventBus } from "@dappnode/eventbus";
 const emptySubscription = { on: () => {}, emit: () => {} };
 
 export const eventBus: EventBus = {
-  chainData: emptySubscription,
   directory: emptySubscription,
   registry: emptySubscription,
   logUi: emptySubscription,
@@ -17,7 +16,6 @@ export const eventBus: EventBus = {
   // Events without arguments
   initializedDb: emptySubscription,
   requestAutoUpdateData: emptySubscription,
-  requestChainData: emptySubscription,
   requestDevices: emptySubscription,
   requestPackages: emptySubscription,
   requestSystemInfo: emptySubscription,

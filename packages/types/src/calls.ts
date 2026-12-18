@@ -516,6 +516,8 @@ export interface PackageContainer {
   // DAppNode package data
   isDnp: boolean;
   isCore: boolean;
+  /** Installed locally for development without IPFS (see packageInstallDev) */
+  isDev?: boolean;
   defaultEnvironment?: PackageEnvs;
   defaultPorts?: PortMapping[];
   defaultVolumes?: VolumeMapping[];
@@ -523,6 +525,7 @@ export interface PackageContainer {
   avatarUrl: string;
   origin?: string;
   chain?: ChainDriver;
+  categories?: string[];
   domainAlias?: string[];
   canBeFullnode?: boolean;
   isMain?: boolean;
@@ -542,10 +545,12 @@ export type InstalledPackageData = Pick<
   | "version"
   | "isDnp"
   | "isCore"
+  | "isDev"
   | "dependencies"
   | "avatarUrl"
   | "origin"
   | "chain"
+  | "categories"
   | "domainAlias"
   | "canBeFullnode"
 > & {
@@ -602,17 +607,6 @@ export interface PackageNotificationDb extends PackageNotification {
 }
 
 export type UpdateType = "major" | "minor" | "patch" | null;
-
-export interface ChainData {
-  dnpName: string; // "geth.dnp.dappnode.eth"
-  name?: string; // Optional pretty name: "Geth"
-  syncing: boolean; // if chain is syncing
-  error: boolean; // If there was an error retrieving state
-  message: string; // "Blocks synced: 543000 / 654000"
-  help?: string; // External link to show as help if needed: "http://geth.help"
-  progress?: number; // 0.83027522935
-  peers?: number; // 10
-}
 
 /**
  * UI Welcome flow status. Persists the info of which page the UI should show
@@ -844,6 +838,17 @@ export interface HostInfoScript {
   kernel: string;
 }
 
+/**
+ * Host OS release that no longer receives security updates
+ */
+export interface HostOsEndOfLife {
+  /** Release name, e.g. "Debian 11 (bullseye)" */
+  releaseName: string;
+  /** Month the release stopped receiving security updates, e.g. "August 2026" */
+  endOfLifeMonth: string;
+  kernel: string;
+}
+
 export interface AvahiDaemonStatus {
   isAvahiRunning: boolean;
   isAvahiEnabled: boolean;
@@ -921,16 +926,19 @@ export interface LocalIpResponse {
  * ====
  */
 
-export type DistributedFileSource = "ipfs" | "swarm";
+export type DistributedFileSource = "ipfs" | "swarm" | "mirror";
 export interface DistributedFile {
-  hash: string;
+  hash: string; // Individual file CID for "ipfs". Needed for fetching the file from IPFS.
   source: DistributedFileSource;
   size: number;
+  filename?: string; // Required for "mirror": filename within the package dir (e.g. "avatar.png")
+  packageHash?: string; // Required for "mirror": package directory CID; mirror URL is {baseUrl}/{packageHash}/{filename}
 }
 
 export interface IpfsRepository {
   ipfsClientTarget: IpfsClientTarget;
-  ipfsGateway: string;
+  /** Remote gateways in priority order. */
+  ipfsGateway: string[];
 }
 
 export enum IpfsClientTarget {
@@ -1002,7 +1010,8 @@ export type NewFeatureId =
   | "system-auto-updates"
   | "enable-ethical-metrics"
   | "change-host-password"
-  | "enable-notifications";
+  | "enable-notifications"
+  | "enable-ui-telemetry";
 
 /**
  * =======
