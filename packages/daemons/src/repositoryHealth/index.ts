@@ -89,34 +89,22 @@ async function checkIpfsHealth(): Promise<void> {
   }
 }
 
-async function checkEthHealth(): Promise<void> {
-  const ethUrl = params.ETH_MAINNET_RPC_URL_REMOTE;
+/**
+ * Reports the state of every Ethereum endpoint used to resolve packages,
+ * naming them by label. Injected so this package does not depend on the toolkit.
+ */
+export type CheckEthEndpoints = () => Promise<{ label: string; ok: boolean; error?: string }[]>;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
-
+async function checkEthHealth(checkEthEndpoints: CheckEthEndpoints): Promise<void> {
   const correlationId = "core-eth-check";
 
   try {
-    const res = await fetch(ethUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        method: "web3_clientVersion",
-        params: [],
-        id: 1
-      }),
-      signal: controller.signal
-    });
+    const endpoints = await checkEthEndpoints();
+    const healthy = endpoints.filter((endpoint) => endpoint.ok);
+    if (healthy.length === 0)
+      throw new Error(endpoints.map((endpoint) => `${endpoint.label}: ${endpoint.error}`).join("; "));
 
-    clearTimeout(timeout);
-
-    if (!res.ok) throw new Error(`Status ${res.status}`);
-    const data = await res.json();
-    if (!data.result) throw new Error(`Invalid response: ${JSON.stringify(data)}`);
-
-    logs.info(`Ethereum endpoint ${ethUrl} is healthy`);
+    logs.info(`Ethereum endpoints healthy: ${healthy.map((endpoint) => endpoint.label).join(", ")}`);
 
     // reset failure count on success
     ethFailureCount = 0;
@@ -136,8 +124,7 @@ Syncing and access to Ethereum chain data should now resume normally.`,
       ethNotificationSent = false;
     }
   } catch (error) {
-    clearTimeout(timeout);
-    logs.error(`Ethereum endpoint ${ethUrl} is unhealthy: ${error}`);
+    logs.error(`No Ethereum endpoint is healthy: ${error}`);
 
     // increment failure count and send notification after threshold
     ethFailureCount += 1;
@@ -145,7 +132,7 @@ Syncing and access to Ethereum chain data should now resume normally.`,
       await notifications.sendNotification({
         title: "Ethereum Repository Unreachable",
         dnpName: params.dappmanagerDnpName,
-        body: `Your Dappnode is currently unable to connect to the Ethereum endpoint ${ethUrl}`,
+        body: `Your Dappnode is currently unable to connect to any Ethereum endpoint. Installing and updating packages may fail until the connection is back.`,
         category: Category.system,
         priority: Priority.high,
         status: Status.triggered,
@@ -162,14 +149,16 @@ Syncing and access to Ethereum chain data should now resume normally.`,
   }
 }
 
-export function startRepositoryHealthDaemon(signal: AbortSignal): void {
+export function startRepositoryHealthDaemon(checkEthEndpoints: CheckEthEndpoints, signal: AbortSignal): void {
   runAtMostEvery(() => checkIpfsHealth(), CHECK_INTERVAL, signal);
-  runAtMostEvery(() => checkEthHealth(), CHECK_INTERVAL, signal);
+  runAtMostEvery(() => checkEthHealth(checkEthEndpoints), CHECK_INTERVAL, signal);
   // Immediate health checks when repository targets change
   eventBus.ipfsRepositoryChanged.on(() => {
     checkIpfsHealth().catch((error) => logs.error("Error on IPFS health check after repository change", error));
   });
   eventBus.ethRepositoryChanged.on(() => {
-    checkEthHealth().catch((error) => logs.error("Error on Ethereum health check after repository change", error));
+    checkEthHealth(checkEthEndpoints).catch((error) =>
+      logs.error("Error on Ethereum health check after repository change", error)
+    );
   });
 }
