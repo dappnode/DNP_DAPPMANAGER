@@ -35,9 +35,11 @@ SERVICE_NAME="os-upgrade.service"
 MIN_ROOT_FREE_MB=5000
 MIN_BOOT_FREE_MB=150
 
-APT_OPTIONS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=600)
+# Keeps the configuration files of the host, waits for other package operations to end,
+# and downloads again when the connection drops
+APT_OPTIONS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3)
 # Without this, apt-get update succeeds even when a repository does not answer
-APT_UPDATE_STRICT=(-o APT::Update::Error-Mode=any)
+APT_UPDATE_STRICT=(-o APT::Update::Error-Mode=any -o Acquire::Retries=3)
 
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') [os_upgrade]: $1"
