@@ -57,11 +57,11 @@
     "redux-thunk": "^2.4.2",
     "remark-gfm": "^4.0.1",
     "sass": "^1.107.0",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "socket.io-client": "^4.8.4",
     "styled-components": "^5.3.11",
     "swr": "^0.5.7",
-    "vite": "^6.4.5",
+    "vite": "^6.4.6",
     "vite-tsconfig-paths": "^4.3.2"
   },
   "devDependencies": {
@@ -74,7 +74,7 @@
     "ts-node": "^10.9.2",
     "typescript": "5.9.3",
     "vite-plugin-svgr": "^4.5.0",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "optionalDependencies": {
     "@rollup/rollup-linux-x64-gnu": "4.66.0"
