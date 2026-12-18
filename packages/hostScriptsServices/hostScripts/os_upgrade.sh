@@ -138,14 +138,22 @@ prefer_docker_plugins() {
         printf 'Package: docker-%s\nPin: release *\nPin-Priority: -1\n\n' "$tool" >>"$DOCKER_PREFERENCES_FILE" || return 1
         if is_installed "docker-${tool}"; then
             apt-get "${APT_OPTIONS[@]}" remove "docker-${tool}" || return 1
+            # Debian's docker-compose was also the docker-compose command, which old scripts call
+            if [ "$tool" = "compose" ] && ! type docker-compose >/dev/null 2>&1; then
+                printf '#!/bin/bash\ndocker compose "$@"\n' >/usr/local/bin/docker-compose || return 1
+                chmod +x /usr/local/bin/docker-compose
+            fi
         fi
     done
+}
 
-    # Debian's docker-compose was also the docker-compose command, which old scripts call
-    if is_installed docker-compose-plugin && ! type docker-compose >/dev/null 2>&1; then
-        printf '#!/bin/bash\ndocker compose "$@"\n' >/usr/local/bin/docker-compose || return 1
-        chmod +x /usr/local/bin/docker-compose
-    fi
+# From Debian 13 the docker command is a package of its own, which docker.io only
+# recommends: apt can upgrade docker.io and leave the host without the command
+ensure_docker_command() {
+    is_installed docker.io || return 0
+    type docker >/dev/null 2>&1 && return 0
+    log "Installing the docker command, which is now a separate package"
+    apt-get "${APT_OPTIONS[@]}" install docker-cli
 }
 
 is_service_active() {
@@ -346,6 +354,8 @@ upgrade() {
         fail "The upgrade stopped while installing. Do not power off the host. Run the upgrade again to resume it"
     apt-get "${APT_OPTIONS[@]}" full-upgrade ||
         fail "The upgrade stopped while installing. Do not power off the host. Run the upgrade again to resume it"
+    ensure_docker_command ||
+        fail "Could not install the docker command. Do not power off the host. Run the upgrade again to resume it"
 
     set_step "cleaning"
     keep_docker_packages

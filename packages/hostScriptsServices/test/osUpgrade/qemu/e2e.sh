@@ -357,12 +357,13 @@ to_guest "${HOST_SERVICES_DIR}/os-upgrade.service" /tmp/os-upgrade.service
 guest "sudo install -m 0755 /tmp/os_upgrade.sh ${GUEST_KEEP_DIR}/os_upgrade.sh && sudo install -m 0644 /tmp/os-upgrade.service ${GUEST_KEEP_DIR}/os-upgrade.service"
 
 # Shell commands that put the script and its service where the dappmanager would.
-# Repeated before every use: the dappmanager of an old ISO does not know these files, and
-# removes the host scripts it does not know every time it starts
+# Repeated before every upgrade: the dappmanager of an old ISO does not know these files,
+# and removes the host scripts it does not know every time it starts
 INSTALL_UPGRADE_FILES="sudo install -D -m 0755 ${GUEST_KEEP_DIR}/os_upgrade.sh ${GUEST_SCRIPT} && sudo install -m 0644 ${GUEST_KEEP_DIR}/os-upgrade.service /etc/systemd/system/os-upgrade.service && sudo systemctl daemon-reload"
 
+# Runs the kept copy, which is there whatever the dappmanager does
 upgrade_script() { # option of os_upgrade.sh
-    guest "${INSTALL_UPGRADE_FILES} && sudo bash ${GUEST_SCRIPT} $1"
+    guest "sudo bash ${GUEST_KEEP_DIR}/os_upgrade.sh $1"
 }
 
 expect "canary container running before the upgrade" "$(guest "sudo docker inspect -f '{{.State.Running}}' canary")" true
@@ -392,6 +393,10 @@ upgrade_once() {
     docker_packages_before=$(docker_packages)
     echo "      docker packages: ${docker_packages_before}"
     compose_before=$(compose_commands)
+    if [ "$MODE" = "dappnode-iso" ]; then
+        # The old dappmanager removes our script while it starts: wait until it has been up a minute
+        wait_for_guest 300 "sudo docker ps --filter name=${DAPPMANAGER_CONTAINER} --format '{{.Status}}' | grep '^Up' | grep -qv second" || true
+    fi
     # Exactly how the dappmanager starts it
     guest "${INSTALL_UPGRADE_FILES} && sudo systemctl start --no-block os-upgrade.service"
 
