@@ -6,8 +6,10 @@
 #   the systemd service, checking it reboots by itself into the new release.
 # dappnode-iso: the same, on a Dappnode installed from one of its old Debian 11 ISOs.
 #
-# Pull requests run on GitHub-hosted runners, which offer KVM. A manual run can
-# target another runner label, for example a self-hosted one with /dev/kvm.
+# It only runs when started by hand (Actions > OS upgrade end-to-end > Run workflow):
+# run it on the branch of any pull request that changes the upgrade script. The default
+# GitHub-hosted runners offer KVM; another runner label can be given, for example a
+# self-hosted one with /dev/kvm.
 name: OS upgrade end-to-end
 
 on:
@@ -17,12 +19,6 @@ on:
         description: "Runner label for the QEMU test"
         required: true
         default: "ubuntu-latest"
-  pull_request:
-    paths:
-      - "packages/hostScriptsServices/hostScripts/os_upgrade.sh"
-      - "packages/hostScriptsServices/hostServices/os-upgrade.service"
-      - "packages/hostScriptsServices/test/osUpgrade/**"
-      - ".github/workflows/os-upgrade-e2e.yml"
 
 permissions:
   contents: read
@@ -43,7 +39,7 @@ jobs:
 
   qemu:
     name: Upgrade a Debian 11 machine in QEMU
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +66,7 @@ jobs:
 
   dappnode-iso:
     name: Upgrade a Dappnode installed from a Debian 11 ISO
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 160
     steps:
       - uses: actions/checkout@v4
