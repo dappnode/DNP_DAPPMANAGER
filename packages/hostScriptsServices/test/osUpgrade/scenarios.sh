@@ -124,6 +124,7 @@ upgrade-twice)
     expect "12 -> 13: debian's docker-compose removed" "$(is_installed docker-compose)" no
     expect "12 -> 13: debian's docker-buildx not installed" "$(is_installed docker-buildx)" no
     expect "12 -> 13: apt told to keep them out" "$(grep -c '^Package: docker-' /etc/apt/preferences.d/dappnode-docker-plugins)" 2
+    expect "12 -> 13: debian's docker-cli installed" "$(is_installed docker-cli)" yes
     expect "12 -> 13: docker command still there" "$(type docker >/dev/null 2>&1 && echo ok)" ok
     expect "12 -> 13: docker compose answers" "$(docker compose version >/dev/null 2>&1 && echo ok)" ok
     expect "12 -> 13: docker-compose answers" "$(docker-compose version >/dev/null 2>&1 && echo ok)" ok
