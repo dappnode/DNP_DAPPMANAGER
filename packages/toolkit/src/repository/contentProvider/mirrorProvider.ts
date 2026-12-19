@@ -92,7 +92,10 @@ export class HttpMirrorProvider implements MirrorProvider {
         if (totalBytes > effectiveMax) {
           throw new TransportError("too_large", `file_too_large (${totalBytes} > ${effectiveMax})`);
         }
-        return readResponse(response, effectiveMax, (received) => progress(roundProgress(received, totalBytes, 5)));
+        const body = await readResponse(response, effectiveMax, (received) =>
+          progress(roundProgress(received, totalBytes, 5))
+        );
+        return options.verify ? collect(options.verify(once(body))) : body;
       });
       progress(100);
       return { status: "success", bytes };
@@ -141,7 +144,17 @@ export class HttpMirrorProvider implements MirrorProvider {
 
         // Convert Web ReadableStream to Node.js Readable
         const nodeReadable = stream.Readable.fromWeb(response.body as Parameters<typeof stream.Readable.fromWeb>[0]);
-        await stream.promises.pipeline(nodeReadable, counter, fs.createWriteStream(partPath));
+        const verify = options.verify;
+        if (verify) {
+          await stream.promises.pipeline(
+            nodeReadable,
+            counter,
+            (chunks: AsyncIterable<Uint8Array>) => verify(chunks),
+            fs.createWriteStream(partPath)
+          );
+        } else {
+          await stream.promises.pipeline(nodeReadable, counter, fs.createWriteStream(partPath));
+        }
       });
       await fs.promises.rename(partPath, destPath);
       progress(100);
@@ -225,6 +238,26 @@ async function readResponse(
     offset += chunk.length;
   }
   return result;
+}
+
+async function* once(bytes: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield bytes;
+}
+
+async function collect(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  for await (const chunk of chunks) {
+    parts.push(chunk);
+    length += chunk.length;
+  }
+  const out = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
 }
 
 /** Wraps a progress callback so it only reports increasing values, also across retries. */

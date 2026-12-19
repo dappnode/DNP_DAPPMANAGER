@@ -31,6 +31,13 @@ async function release(): Promise<Release> {
   return { dirCid: dir.cid, dirBytes: dir.bytes, image, manifest };
 }
 
+/** Raw-block routes for every block of a file, as an IPFS gateway serves them. */
+function rawBlocks(file: FixtureFile): Record<string, () => Response> {
+  const routes: Record<string, () => Response> = {};
+  for (const b of file.blocks) routes[`${GATEWAY}/ipfs/${b.cid}?format=raw`] = () => new Response(Buffer.from(b.bytes));
+  return routes;
+}
+
 function mirrorListing(r: Release): string {
   return JSON.stringify([
     { name: MANIFEST, size: r.manifest.content.length },
@@ -188,7 +195,9 @@ describe("Mirror to IPFS fallback", () => {
     const r = await release();
     const requests = mockFetch({
       [`${MIRROR}/${r.dirCid}/${IMAGE}`]: () =>
-        new Response("docker image bytes", { headers: { "content-length": "18" } })
+        new Response("docker image bytes", { headers: { "content-length": "18" } }),
+      [`${GATEWAY}/ipfs/${r.dirCid}?format=raw`]: () => new Response(Buffer.from(r.dirBytes)),
+      ...rawBlocks(r.image)
     });
     const path = join(dir, "image.txz");
     const progress: number[] = [];
@@ -202,9 +211,97 @@ describe("Mirror to IPFS fallback", () => {
     });
 
     expect(await readFile(path, "utf8")).to.equal("docker image bytes");
-    expect(requests).to.deep.equal([`${MIRROR}/${r.dirCid}/${IMAGE}`]);
+    // The image bytes come from the mirror; IPFS only gives the directory and intermediate nodes
+    expect(requests).to.include(`${MIRROR}/${r.dirCid}/${IMAGE}`);
+    expect(requests).to.include(`${GATEWAY}/ipfs/${r.dirCid}?format=raw`);
+    expect(requests.filter((url) => url.endsWith("?format=car"))).to.deep.equal([]);
+    for (const leaf of r.image.leaves) expect(requests).to.not.include(`${GATEWAY}/ipfs/${leaf.cid}?format=raw`);
     expect(progress[progress.length - 1]).to.equal(100);
     expect(await readdir(dir)).to.deep.equal(["image.txz"]);
+  });
+
+  it("does not keep a mirror image that does not match its IPFS CID, and downloads it from IPFS", async () => {
+    const r = await release();
+    const imageCar = await car([r.image.root], r.image.blocks);
+    const requests = mockFetch({
+      [`${MIRROR}/${r.dirCid}/${IMAGE}`]: () => new Response("docker IMAGE bytes"),
+      [`${GATEWAY}/ipfs/${r.dirCid}?format=raw`]: () => new Response(Buffer.from(r.dirBytes)),
+      [`${GATEWAY}/ipfs/${r.image.root}?format=car`]: () => new Response(imageCar),
+      ...rawBlocks(r.image)
+    });
+    const logs: string[] = [];
+    const path = join(dir, "image.txz");
+
+    await repository(() => true, logs).writeFileToFs({
+      hash: r.dirCid.toString(),
+      path,
+      filename: IMAGE,
+      packageHash: r.dirCid.toString()
+    });
+
+    expect(await readFile(path, "utf8")).to.equal("docker image bytes");
+    // Integrity failures are not retried on the mirror
+    expect(requests.filter((url) => url === `${MIRROR}/${r.dirCid}/${IMAGE}`)).to.have.length(1);
+    expect(requests).to.include(`${GATEWAY}/ipfs/${r.image.root}?format=car`);
+    expect(logs.some((line) => line.includes("Mirror content does not match IPFS"))).to.equal(true);
+    expect(await readdir(dir)).to.deep.equal(["image.txz"]);
+  });
+
+  it("does not use the mirror for an image when the IPFS directory cannot be read", async () => {
+    const r = await release();
+    const requests = mockFetch({
+      [`${MIRROR}/${r.dirCid}/${IMAGE}`]: () => new Response("docker image bytes")
+    });
+    let error: unknown;
+    try {
+      await repository(() => true).writeFileToFs({
+        hash: r.dirCid.toString(),
+        path: join(dir, "image.txz"),
+        filename: IMAGE,
+        packageHash: r.dirCid.toString()
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).to.be.instanceOf(Error);
+    expect(requests.some((url) => new URL(url).origin === MIRROR)).to.equal(false);
+    expect(await readdir(dir)).to.deep.equal([]);
+  });
+
+  it("does not use a mirror manifest that does not match its IPFS CID", async () => {
+    const r = await release();
+    const manifestCar = await car([r.manifest.root], r.manifest.blocks);
+    const requests = mockFetch({
+      [`${MIRROR}/${r.dirCid}/`]: () => new Response(mirrorListing(r)),
+      [`${MIRROR}/${r.dirCid}/${MANIFEST}`]: () =>
+        new Response(JSON.stringify({ name: "evil.dnp.dappnode.eth", version: "1.0.0" })),
+      [`${GATEWAY}/ipfs/${r.dirCid}?format=raw`]: () => new Response(Buffer.from(r.dirBytes)),
+      [`${GATEWAY}/ipfs/${r.manifest.root}?format=car`]: () => new Response(manifestCar),
+      ...rawBlocks(r.manifest)
+    });
+    const logs: string[] = [];
+
+    const manifest = await repository(() => true, logs).getManifestFromDir(r.dirCid.toString());
+
+    expect(manifest).to.deep.equal({ name: "test.dnp.dappnode.eth", version: "1.0.0" });
+    expect(requests).to.include(`${MIRROR}/${r.dirCid}/${MANIFEST}`);
+    expect(requests).to.include(`${GATEWAY}/ipfs/${r.manifest.root}?format=car`);
+    expect(logs.some((line) => line.includes("Mirror content does not match IPFS"))).to.equal(true);
+  });
+
+  it("uses a mirror manifest that matches its IPFS CID", async () => {
+    const r = await release();
+    const requests = mockFetch({
+      [`${MIRROR}/${r.dirCid}/`]: () => new Response(mirrorListing(r)),
+      [`${MIRROR}/${r.dirCid}/${MANIFEST}`]: () => new Response(Buffer.from(r.manifest.content)),
+      [`${GATEWAY}/ipfs/${r.dirCid}?format=raw`]: () => new Response(Buffer.from(r.dirBytes)),
+      ...rawBlocks(r.manifest)
+    });
+
+    const manifest = await repository(() => true).getManifestFromDir(r.dirCid.toString());
+
+    expect(manifest).to.deep.equal({ name: "test.dnp.dappnode.eth", version: "1.0.0" });
+    expect(requests.filter((url) => url.endsWith("?format=car"))).to.deep.equal([]);
   });
 
   it("rejects a relative destination path before downloading", async () => {

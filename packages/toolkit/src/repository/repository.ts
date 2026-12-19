@@ -30,11 +30,23 @@ import { MirrorOptions, MirrorFileEntry, HttpMirrorProvider } from "./contentPro
 import { IpfsGatewayClient } from "./ipfsGatewayClient.js";
 import { ContentLog, errorMessage, noopLog } from "./log.js";
 import { SMALL_REQUEST, TransportError, TransportPolicy, TransportPolicyOptions } from "./transport.js";
-import { CAR_ACCEPT, blockKey, concat, exportSingleFile, verifiedCarBlocks } from "./verifiedCar.js";
+import {
+  CAR_ACCEPT,
+  RAW_ACCEPT,
+  blockKey,
+  concat,
+  exportSingleFile,
+  readBoundedBytes,
+  verifiedCarBlocks,
+  verifyBlock
+} from "./verifiedCar.js";
+import { verifiedMirrorFile } from "./verifiedMirror.js";
 import { downloadFileResumable } from "./resumableDownload.js";
 
 const source = "ipfs" as const;
 const MAX_CAR_OVERHEAD_BYTES = 1024 * 1024;
+/** Larger than any block a gateway serves (bitswap's limit is 2 MiB). */
+const MAX_BLOCK_BYTES = 4 * 1024 * 1024;
 
 /**
  * Discriminated union returned by listWithIpfsFallback. Avoids placeholder CIDs in the mirror path.
@@ -52,8 +64,9 @@ type ListResult =
  * A mirror provider is always configured. Whether it is used is determined at call time by invoking
  * isMirrorEnabled() — typically a direct read from the DB, so there is a single source of truth.
  * When disabled, all downloads fall back to IPFS directly. When enabled, the mirror is tried first and
- * IPFS is used as fallback. The mirror does not provide individual file CIDs, so signature verification
- * is skipped for mirror-listed packages (signedSafe = true, signatureStatus = notSigned).
+ * IPFS is used as fallback. The mirror is not trusted: it does not provide individual file CIDs, so they
+ * come from the IPFS directory block, mirror bytes are checked against them (see verifiedMirrorFile), and
+ * release signatures are checked the same way as for IPFS releases.
  *
  * Provider priority (easy to swap — search for "Provider 1" and "Provider 2"):
  *   1. Mirror HTTP (if isMirrorEnabled())
@@ -202,28 +215,26 @@ export class DappnodeRepository extends ApmRepository {
     const compose = await this.getPkgAsset<Compose>(releaseFilesToDownload.compose, listResult);
     if (!compose) throw Error(`Invalid pkg release ${contentUri}, compose not found`);
 
-    // Signature verification requires individual file CIDs from IPFS DAG-PB listing.
-    // Mirror listings have no individual CIDs, so verification is skipped.
-    // Packages sourced from the mirror are trusted by the mirror operator (signedSafe = true).
-    const signature: ReleaseSignature | undefined =
+    // Signature verification signs the individual file CIDs, which only the IPFS directory block has.
+    // Mirror releases are checked the same way: the mirror only serves bytes, and they are checked
+    // against those CIDs, so trusting the mirror operator would add nothing but a way around the check.
+    // The signature file is looked up by name in the IPFS listing, so a mirror listing cannot hide it.
+    const entries = listResult.source === "ipfs" ? listResult.entries : await listResult.ipfsEntries();
+    const signatureListing: ListResult =
       listResult.source === "ipfs"
-        ? await this.getPkgAsset<ReleaseSignature>(releaseFilesToDownload.signature, listResult)
-        : undefined;
+        ? listResult
+        : { ...listResult, files: entries.map((entry) => ({ name: entry.name, size: entry.size })) };
+    const signature = await this.getPkgAsset<ReleaseSignature>(releaseFilesToDownload.signature, signatureListing);
 
-    const signatureStatus: ReleaseSignatureStatus =
-      listResult.source === "ipfs" && signature
-        ? getReleaseSignatureStatus(
-            manifest.name,
-            {
-              signature,
-              signedData: serializeIpfsDirectory(listResult.entries, signature.cid)
-            },
-            trustedKeys
-          )
-        : { status: ReleaseSignatureStatusCode.notSigned };
+    const signatureStatus: ReleaseSignatureStatus = signature
+      ? getReleaseSignatureStatus(
+          manifest.name,
+          { signature, signedData: serializeIpfsDirectory(entries, signature.cid) },
+          trustedKeys
+        )
+      : { status: ReleaseSignatureStatusCode.notSigned };
 
-    const signedSafe =
-      listResult.source === "mirror" ? true : signatureStatus.status === ReleaseSignatureStatusCode.signedByKnownKey;
+    const signedSafe = signatureStatus.status === ReleaseSignatureStatusCode.signedByKnownKey;
 
     // Avatar: look up by filename regex; source drives which DistributedFile shape to use
     let avatarFile: DistributedFile | undefined;
@@ -332,10 +343,11 @@ export class DappnodeRepository extends ApmRepository {
   /**
    * Downloads a release file into memory. Tries mirror first (if configured),
    * then falls back to an IPFS CAR of the individual file.
+   * Mirror bytes are checked against the file's CID from the verified IPFS directory listing.
    *
    * @param filename - Filename within the package (mirror routing).
    * @param packageCidStr - Package directory CID (mirror routing: /{packageCidStr}/{filename}).
-   * @param resolveFileCid - Resolves the individual file CID, only called when the IPFS fallback is needed.
+   * @param resolveFileCid - Resolves the individual file CID from the verified IPFS directory listing.
    * @param listedByMirror - Whether the mirror listed this release. If not, the mirror is skipped.
    * @param maxLength - Maximum file size in bytes.
    */
@@ -346,17 +358,22 @@ export class DappnodeRepository extends ApmRepository {
     listedByMirror: boolean,
     maxLength?: number
   ): Promise<string> {
+    // The mirror is not trusted: its bytes must match the file CID from the IPFS directory block
+    const cidStr = this.sanitizeIpfsPath(await resolveFileCid());
+
     // Provider 1: Mirror — try first if it listed the release and is still enabled
     if (listedByMirror && this.isMirrorEnabled()) {
       const mirrorCid = this.sanitizeIpfsPath(packageCidStr);
-      const result = await this.mirrorProvider.fetchFile(mirrorCid, filename, { maxBytes: maxLength });
+      const result = await this.mirrorProvider.fetchFile(mirrorCid, filename, {
+        maxBytes: maxLength,
+        verify: this.verifyMirrorFile(CID.parse(cidStr))
+      });
       if (result.status === "success") {
         return new TextDecoder("utf-8").decode(result.bytes);
       }
     }
 
     // Provider 2: IPFS CAR of the individual file
-    const cidStr = this.sanitizeIpfsPath(await resolveFileCid());
     const bytes = await this.fetchVerifiedFile(cidStr, maxLength);
 
     // TODO: This assumes the data is UTF-8 encoded. If it's not, you will need a more complex conversion. Research which encoding is used by IPFS.
@@ -368,7 +385,8 @@ export class DappnodeRepository extends ApmRepository {
    * This function is intended for large files, such as Docker images.
    *
    * Provider priority:
-   *   1. Mirror — streams directly to disk (no RAM buffering) if enabled and filename + packageHash are provided
+   *   1. Mirror — streams directly to disk (no RAM buffering) if enabled and filename + packageHash are provided.
+   *      The stream is checked against the file's CID from the verified IPFS directory listing as it is written.
    *   2. IPFS CAR — via the configured gateways
    *
    * When `filename` and `packageHash` are provided the file was listed by the mirror and `hash` is only a
@@ -415,25 +433,28 @@ export class DappnodeRepository extends ApmRepository {
         }
       : undefined;
 
-    // Provider 1: Mirror — stream directly to disk to avoid OOM on large Docker images
-    if (filename && packageHash && this.isMirrorEnabled()) {
-      const mirrorCid = this.sanitizeIpfsPath(packageHash);
-      const result = await this.mirrorProvider.fetchFileToPath(mirrorCid, filename, _path, {
-        onProgress
-      });
-      // The mirror provider has already logged the failure
-      if (result.status === "success") return;
-    }
-
-    // Provider 2: IPFS — fallback (or primary when mirror is not configured)
     let cidStr = this.sanitizeIpfsPath(hash.toString());
     let expectedSize = fileSize;
     if (filename && packageHash) {
+      // The file was listed by the mirror: its CID comes from the verified IPFS directory block
       const entries = await this.list(packageHash);
       cidStr = this.sanitizeIpfsPath(findEntryCid(entries, filename, packageHash));
       // The directory link size (Tsize, the sum of block sizes) is what IPFS progress is measured against
       expectedSize = entries.find((entry) => entry.name === filename)?.size ?? fileSize;
+
+      // Provider 1: Mirror — stream directly to disk to avoid OOM on large Docker images
+      if (this.isMirrorEnabled()) {
+        const mirrorCid = this.sanitizeIpfsPath(packageHash);
+        const result = await this.mirrorProvider.fetchFileToPath(mirrorCid, filename, _path, {
+          onProgress,
+          verify: this.verifyMirrorFile(CID.parse(cidStr))
+        });
+        // The mirror provider has already logged the failure
+        if (result.status === "success") return;
+      }
     }
+
+    // Provider 2: IPFS — fallback (or primary when mirror is not configured)
 
     await downloadFileResumable({
       client: this.ipfsGatewayClient,
@@ -444,6 +465,36 @@ export class DappnodeRepository extends ApmRepository {
       log: this.log,
       timeoutMs: timeout
     });
+  }
+
+  /**
+   * A mirror body check for the file `root`: the file's intermediate DAG nodes come from IPFS and every
+   * leaf is rebuilt from the mirror bytes and hashed (see verifiedMirrorFile).
+   */
+  private verifyMirrorFile(root: CID): (chunks: AsyncIterable<Uint8Array>) => AsyncIterable<Uint8Array> {
+    return (chunks) => verifiedMirrorFile(root, chunks, (cid) => this.fetchVerifiedBlock(cid));
+  }
+
+  /** Fetches one block from the IPFS gateways and verifies it against its CID. */
+  private async fetchVerifiedBlock(cid: CID): Promise<Uint8Array> {
+    try {
+      return await this.ipfsGatewayClient.fetch(
+        `/ipfs/${cid}?format=raw`,
+        { headers: { Accept: RAW_ACCEPT } },
+        async (res) => {
+          const bytes = await readBoundedBytes(res, MAX_BLOCK_BYTES);
+          await verifyBlock(cid, bytes);
+          return bytes;
+        },
+        { profile: SMALL_REQUEST }
+      );
+    } catch (e) {
+      // Reported as an integrity failure of the mirror download, so it is not retried as a mirror network error
+      throw new TransportError(
+        "integrity",
+        `Could not get block ${cid} from IPFS to check the mirror: ${errorMessage(e)}`
+      );
+    }
   }
 
   /**
@@ -488,8 +539,8 @@ export class DappnodeRepository extends ApmRepository {
    * Provider 2: IPFS DAG-PB listing — real individual file CIDs (required for signature verification).
    *
    * Returns a discriminated union so callers never deal with placeholder CIDs.
-   * When source is "mirror", signature verification is skipped and signedSafe = true
-   * (trust delegated to the mirror operator).
+   * When source is "mirror", file CIDs (for signatures and for checking mirror bytes) come from
+   * the IPFS directory listing, fetched lazily.
    */
   private async listWithIpfsFallback(hash: string): Promise<ListResult> {
     const packageCidStr = this.sanitizeIpfsPath(hash);
