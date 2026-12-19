@@ -1,5 +1,5 @@
 # Arguments
-ARG BASE_IMAGE=node:24.22.3-alpine3.23
+ARG BASE_IMAGE=node:24.24.0-alpine3.24
 ARG BUILDPLATFORM
 
 # Initial stage to gather git data
