@@ -38,7 +38,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           registry-url: "https://registry.npmjs.org"
 
       - name: Install dependencies and build
