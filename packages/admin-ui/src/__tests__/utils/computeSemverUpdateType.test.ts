@@ -1,4 +1,4 @@
-import { expect } from "chai";
+import { describe, expect, it } from "vitest";
 import computeSemverUpdateType from "../../utils/computeSemverUpdateType.js";
 
 describe("utils > computeSemverUpdateType", () => {

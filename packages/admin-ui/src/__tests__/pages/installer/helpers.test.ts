@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import filterDirectory from "pages/installer/helpers/filterDirectory";
 import { DirectoryItem } from "@dappnode/types";
 import { SelectedCategories } from "pages/installer/types";

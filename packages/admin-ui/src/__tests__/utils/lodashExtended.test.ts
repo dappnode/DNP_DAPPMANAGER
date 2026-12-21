@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import { UserSettingsAllDnps } from "@dappnode/types";
 import { deepmergeCustom } from "deepmerge-ts";
 import { difference, isDeepEmpty } from "../../utils/lodashExtended";
