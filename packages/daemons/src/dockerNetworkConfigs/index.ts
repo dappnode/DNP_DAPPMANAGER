@@ -81,7 +81,7 @@ async function ensureDockerNetworkConfig({
   });
 
   const packages = await packagesGet();
-  for (const pkg of setDappmanagerAndBindFirst(packages)) {
+  for (const pkg of setBindAndDappmanagerFirst(packages)) {
     try {
       // 2. write the config in the compose file if needed
       writeDockerNetworkConfig({
@@ -108,12 +108,16 @@ async function ensureDockerNetworkConfig({
   }
 }
 
-function setDappmanagerAndBindFirst(packages: InstalledPackageDataApiReturn[]): InstalledPackageDataApiReturn[] {
+/**
+ * Bind and dappmanager use fixed IPs. They go first so no other package takes
+ * their IP in a new network and has to be disconnected to free it
+ */
+export function setBindAndDappmanagerFirst(packages: InstalledPackageDataApiReturn[]): InstalledPackageDataApiReturn[] {
   return packages.sort((a, b) => {
-    if (a.dnpName === params.bindContainerName) return -1; // bind should be first
-    if (b.dnpName === params.bindContainerName) return 1; // bind should be first
-    if (a.dnpName === params.dappmanagerContainerName) return 1; // dappmanager should be second
-    if (b.dnpName === params.dappmanagerContainerName) return -1; // dappmanager should be second
+    if (a.dnpName === params.bindDnpName) return -1; // bind should be first
+    if (b.dnpName === params.bindDnpName) return 1; // bind should be first
+    if (a.dnpName === params.dappmanagerDnpName) return -1; // dappmanager should be second
+    if (b.dnpName === params.dappmanagerDnpName) return 1; // dappmanager should be second
     return 0; // rest can be in any order
   });
 }
