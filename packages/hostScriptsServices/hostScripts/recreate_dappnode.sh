@@ -198,6 +198,17 @@ reinstall() {
     head -n 1 "$installer" | grep -q '^#!.*bash' && bash -n "$installer" 2>/dev/null ||
         fail "What ${INSTALLER_URL} returned is not a valid installer"
 
+    # The download can take long enough for an update to start or the dappmanager to recover.
+    check_guards
+    if [ "$(dappmanager_status)" = "running" ]; then
+        # A crash loop can also look healthy between restarts.
+        if stays_up; then
+            log "The dappmanager recovered during the download, skipping the reinstall"
+            exit 0
+        fi
+        check_guards
+    fi
+
     # Without a stamp the reinstall would repeat on every run
     touch "$REINSTALL_STAMP_FILE" || fail "Could not write ${REINSTALL_STAMP_FILE}"
 

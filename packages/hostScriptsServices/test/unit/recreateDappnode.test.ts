@@ -203,7 +203,7 @@ describe("hostScripts > recreate_dappnode.sh", function () {
 
     it("does not overlap another run", async () => {
       setDappmanager("exited 0");
-      const holder = spawn("flock", [path.join(dir, "lock"), "-c", "echo locked; read"]);
+      const holder = spawn("flock", [path.join(dir, "lock"), "-c", "echo locked; read line"]);
       await new Promise((resolve) => holder.stdout.once("data", resolve));
       try {
         expectRun(0, []);
@@ -311,6 +311,19 @@ describe("hostScripts > recreate_dappnode.sh", function () {
       write("free-mb", "100");
       expectRun(1, [compose], "free disk space");
     });
+
+    const duringDownload = {
+      "a self-update starts": `echo "running 0" >"$STUB_DIR/containers/${restartHelper}"`,
+      "an OS upgrade starts": `echo activating >"$STUB_DIR/unit-os-upgrade.service"`,
+      "the dappmanager recovers": `echo "running 0" >"$STUB_DIR/containers/${dappmanager}"`
+    };
+    for (const [event, change] of Object.entries(duringDownload))
+      it(`skips reinstall without starting the cooldown when ${event} during download`, () => {
+        setFailing("compose");
+        write("bin/wget", wgetStub + change + "\n");
+        expectRun(0, [compose, download], "Running: docker compose");
+        expect(fs.existsSync(path.join(dir, "logs/recreate_dappnode.last_reinstall"))).to.equal(false);
+      });
 
     it("does not reinstall when an update starts in the meantime", () => {
       setFailing("compose");
