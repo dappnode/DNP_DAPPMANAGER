@@ -28,7 +28,8 @@ export async function getPublicIpFromUrls(options?: { timeout?: number; retries?
 
           try {
             const response = await fetch(url, { signal: controller.signal });
-            return await response.text();
+            // Some services end the IP with a newline
+            return (await response.text()).trim();
           } finally {
             clearTimeout(timeoutId); // Clear timeout on successful fetch
           }
