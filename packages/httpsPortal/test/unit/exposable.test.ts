@@ -44,4 +44,20 @@ describe("modules / https-portal / exposable", () => {
 
     expect(exposable).to.deep.equal(expectedExposable);
   });
+
+  it("Should keep a service internal when the manifest says external: false", () => {
+    const manifestExposable: ExposableServiceManifestInfo[] = [
+      { name: "internal", port: 1111, external: false },
+      { name: "external", port: 2222, external: true },
+      { name: "default", port: 3333 }
+    ];
+
+    const exposable = parseExposableServiceManifest({ ...mockDnp, containers: [mockContainer] }, manifestExposable);
+
+    expect(exposable.map((info) => [info.name, info.external])).to.deep.equal([
+      ["internal", false],
+      ["external", true],
+      ["default", true]
+    ]);
+  });
 });

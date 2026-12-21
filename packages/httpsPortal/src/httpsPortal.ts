@@ -212,7 +212,7 @@ export class HttpsPortal {
           dnpName: pkg.dnpName,
           serviceName: exposable.serviceName || Object.keys(pkg.compose.services)[0], // get first service name by default (docs: https://docs.dappnode.io/es/developers/manifest-reference/#servicename)
           port: exposable.port,
-          external: exposable.external || true
+          external: exposable.external ?? true
         };
 
         if (currentMappings.length > 0 && currentMappings.includes(portalMapping)) continue;

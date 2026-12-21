@@ -37,7 +37,7 @@ export function parseExposableServiceManifest(
         dnpName: dnp.dnpName,
         serviceName,
         port: info.port,
-        external: info.external || true
+        external: info.external ?? true
       });
     }
   }
