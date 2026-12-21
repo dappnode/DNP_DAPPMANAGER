@@ -77,11 +77,8 @@ export const eventBus: EventBus = mapValues(eventBusData, (_, eventName) => ({
       try {
         await listener(...args);
       } catch (e) {
-        // Do not use logger module to avoud cirucular dependencies
-        /**  logs.error(
-          `Error on event '${eventName}': ${e.stack || e.message || e}`
-        );
-        */
+        // Do not use the logger module to avoid circular dependencies
+        console.error(`Error on event '${eventName}': ${e.stack || e.message || e}`);
       }
     });
   },
