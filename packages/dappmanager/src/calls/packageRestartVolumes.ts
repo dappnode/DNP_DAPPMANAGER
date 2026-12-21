@@ -66,16 +66,11 @@ export async function packageRestartVolumes({
   let err: Error | null = null;
   try {
     for (const containerName of containersToRemove) {
-      // get the service name from the container name
-      const serviceName = containerName
-        .split(
-          containerName.includes(params.CONTAINER_NAME_PREFIX)
-            ? params.CONTAINER_NAME_PREFIX
-            : params.CONTAINER_CORE_NAME_PREFIX
-        )[1]
-        .split(".")[0];
+      // The service name cannot be derived from the container name: a mono-service
+      // package's container is named after the package, not after its service
+      const serviceName = dnp.containers.find((container) => container.containerName === containerName)?.serviceName;
       // only stop containers that are running
-      if (containersStatus[serviceName]?.targetStatus === "running")
+      if (serviceName && containersStatus[serviceName]?.targetStatus === "running")
         await dockerContainerStop(containerName, { timeout: 5 });
 
       await dockerContainerRemove(containerName);
