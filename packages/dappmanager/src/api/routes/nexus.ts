@@ -218,8 +218,12 @@ export const nexusChatConfirm = wrapHandler(async (req: Request, res: ExpressRes
  */
 export const nexusChatCompletions = wrapHandler(async (req: Request, res: ExpressResponse) => {
   const ac = new AbortController();
-  const onClose = () => ac.abort();
-  req.on("close", onClose);
+  // The request's "close" fires once its body is read, not when the client goes
+  // away. The response's fires on both, so tell them apart by whether it ended
+  const onClose = () => {
+    if (!res.writableEnded) ac.abort();
+  };
+  res.on("close", onClose);
 
   try {
     const rawResponse = await nexus.chatCompletions(req.body, res, ac.signal);
@@ -229,7 +233,7 @@ export const nexusChatCompletions = wrapHandler(async (req: Request, res: Expres
   } catch (err) {
     sendNexusError(res, err);
   } finally {
-    req.off("close", onClose);
+    res.off("close", onClose);
     if (!res.writableEnded) res.end();
   }
 });

@@ -32,18 +32,16 @@ export const getVersionData = memoize(function (): {
   }
 });
 
+let newVersionReported = false;
+
 /**
  * Check if the current version data is new from the cached value
  * This function will only return true the first time it's called
  */
 export function isNewDappmanagerVersion(): boolean {
-  const { data, ok } = getVersionData();
-  if (ok) {
-    const previousData = db.versionData.get();
-    const isNewVersion = !isEqual(previousData, data);
-    if (isNewVersion) db.versionData.set(data);
-    return isNewVersion;
-  } else {
-    return false;
-  }
+  // getVersionData() has already stored the new data at start-up, so comparing
+  // with the stored one again would always say the version is not new
+  if (newVersionReported) return false;
+  newVersionReported = true;
+  return getVersionData().isNewVersion;
 }

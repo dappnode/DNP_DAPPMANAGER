@@ -133,10 +133,15 @@ function useNexusChatState(): NexusChatContextValue {
   const [isFloatingOpen, setIsFloatingOpen] = useState(false);
   const [hasFloatingOpened, setHasFloatingOpened] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const activeConversationRef = useRef(conversationId);
   const messagesRef = useRef<ChatMessage[]>([]);
   const lastSavedRef = useRef<string>("");
   const initializedRef = useRef(false);
   const initializingRef = useRef(false);
+
+  useEffect(() => {
+    activeConversationRef.current = conversationId;
+  }, [conversationId]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -245,10 +250,13 @@ function useNexusChatState(): NexusChatContextValue {
         signal: ac.signal
       });
       for await (const event of smoothStream(source, ac.signal)) {
+        if (ac.signal.aborted) break;
         if (event.type === "content") {
           setMessages((prev) => {
             const next = prev.slice();
             const last = next[next.length - 1];
+            // The conversation can be deleted while its answer is still streaming
+            if (!last) return prev;
             next[next.length - 1] = { ...last, content: last.content + event.delta };
             return next;
           });
@@ -264,7 +272,7 @@ function useNexusChatState(): NexusChatContextValue {
         }
       }
     } catch (err) {
-      if ((err as Error)?.name === "AbortError") {
+      if (ac.signal.aborted || (err as Error)?.name === "AbortError") {
         // user-initiated cancel — keep partial text
       } else if (err instanceof ChatError) {
         setStreamError(err.message);
@@ -323,7 +331,11 @@ function useNexusChatState(): NexusChatContextValue {
     try {
       await deleteConversation(id);
       setHistoryList((prev) => prev.filter((h) => h.id !== id));
-      if (id === conversationId) {
+      // The user may have switched chats while the deletion was in flight.
+      if (id === activeConversationRef.current) {
+        cancel();
+        setPendingConfirm(null);
+        setStreamError(null);
         setMessages([]);
         setConversationId(null);
         lastSavedRef.current = "";

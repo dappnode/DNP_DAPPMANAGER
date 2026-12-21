@@ -126,7 +126,7 @@ function getChanges({
   const isExecAndConsDeSelected = Boolean(!newStakerConfig.executionDnpName && !newStakerConfig.consensusDnpName);
 
   // Order and compare relays, returns true if changes were made
-  const mevBoostRelaysChanged = relays.sort().join(",") !== newStakerConfig.relays.sort().join(",");
+  const mevBoostRelaysChanged = [...relays].sort().join(",") !== [...newStakerConfig.relays].sort().join(",");
 
   // Not allowed if no changes
   if (

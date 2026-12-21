@@ -30,6 +30,6 @@ export function formatSystemUpdateNotification({
 }): string {
   return [
     "New system version ready to install",
-    packages.map((p) => ` - ${prettyDnpName(p.name)}: ${p.to} ${p.from ? `(current: ${p.from})` : ""}`)
+    packages.map((p) => ` - ${prettyDnpName(p.name)}: ${p.to} ${p.from ? `(current: ${p.from})` : ""}`).join("\n")
   ].join("\n\n");
 }

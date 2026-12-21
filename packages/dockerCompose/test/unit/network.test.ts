@@ -30,6 +30,29 @@ describe("modules / compose / networks", () => {
   });
 
   describe("Edit networks", () => {
+    it("Keeps the network defined while another service still uses it", () => {
+      const networkName = "dnpublic_network";
+      const compose = new ComposeEditor({
+        version: "3.5",
+        services: {
+          a: { container_name: "a", image: "a" },
+          b: { container_name: "b", image: "b" }
+        }
+      });
+      const services = compose.services();
+      services.a.addNetwork(networkName, { aliases: ["a-alias"] });
+      services.b.addNetwork(networkName, { aliases: ["b-alias"] });
+
+      // A service that refers to a network the compose does not define makes it invalid
+      services.a.removeNetwork(networkName);
+      expect(compose.output().services.a.networks || {}).to.deep.equal({});
+      expect(compose.output().services.b.networks).to.deep.equal({ [networkName]: { aliases: ["b-alias"] } });
+      expect(compose.output().networks).to.deep.equal({ [networkName]: { external: true } });
+
+      services.b.removeNetwork(networkName);
+      expect(compose.output().networks || {}).to.deep.equal({});
+    });
+
     it("Add and remove a network", () => {
       const serviceName = "sample.dnp.dappnode.eth";
       const container_name = "Container-sample.dnp.dappnode.eth";

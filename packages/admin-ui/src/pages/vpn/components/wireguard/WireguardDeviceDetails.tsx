@@ -3,7 +3,7 @@ import { NavLink, useParams } from "react-router-dom";
 import { useApi } from "api";
 import ClipboardJS from "clipboard";
 // Own module
-import { rootPath, subPaths } from "../../data";
+import { basePath, subPaths } from "../../data";
 // Components
 import Form from "react-bootstrap/esm/Form";
 import Card from "components/Card";
@@ -17,7 +17,6 @@ import { FiDownload } from "react-icons/fi";
 import { GoCopy } from "react-icons/go";
 import { FaQrcode } from "react-icons/fa";
 // Utils
-import { urlJoin } from "utils/url";
 import SubTitle from "components/SubTitle";
 
 function WireguardDeviceDetailsLoaded({
@@ -49,7 +48,7 @@ function WireguardDeviceDetailsLoaded({
       <header>
         <h5 className="card-title">{id || "Device not found"}</h5>
 
-        <NavLink to={urlJoin(rootPath, subPaths.wireguard)}>
+        <NavLink to={`/${basePath}/${subPaths.wireguard}`}>
           <Button>Back</Button>
         </NavLink>
       </header>

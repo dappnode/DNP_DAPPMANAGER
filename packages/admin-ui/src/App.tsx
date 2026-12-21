@@ -117,7 +117,8 @@ function MainApp({ username }: { username: string }) {
                   key={rootPath}
                   path={rootPath}
                   element={
-                    <ErrorBoundary>
+                    // Keyed so a page that crashed does not leave its error on every other page
+                    <ErrorBoundary key={rootPath}>
                       <RootComponent />
                     </ErrorBoundary>
                   }

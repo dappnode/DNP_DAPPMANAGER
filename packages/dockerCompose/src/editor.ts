@@ -238,8 +238,12 @@ export class ComposeServiceEditor {
       return { networks: omit(networks, [networkName]) };
     });
 
-    // Remove network from networks section
-    if (this.parent.compose.networks) delete this.parent.compose.networks[networkName];
+    // Remove network from networks section, unless another service still uses it:
+    // a service that refers to an undefined network makes the compose invalid
+    const isUsedByOtherService = Object.values(this.parent.compose.services).some(
+      (service) => networkName in parseServiceNetworks(service.networks || {})
+    );
+    if (!isUsedByOtherService && this.parent.compose.networks) delete this.parent.compose.networks[networkName];
   }
 }
 

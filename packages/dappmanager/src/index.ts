@@ -37,12 +37,14 @@ process.on("uncaughtException", (err) => {
   console.error("Uncaught Exception:", err);
 });
 
-// Graceful shutdown
-process.on("SIGINT", () => {
-  controller.abort();
-  server.close();
-  process.exit(0);
-});
+// Graceful shutdown. `docker stop` sends SIGTERM, and node as PID 1 ignores it without a handler
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    controller.abort();
+    server.close();
+    process.exit(0);
+  });
+}
 
 // Initialize DB must be the first step so the db has the required values
 initializeDb()

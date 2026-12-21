@@ -74,6 +74,8 @@ export async function packageSetPortMappings({
         }. Reverted port mapping update`
       );
     }
+    // Any other error must reach the caller: the new port mappings were not applied
+    throw e;
   }
 
   // Emit packages update

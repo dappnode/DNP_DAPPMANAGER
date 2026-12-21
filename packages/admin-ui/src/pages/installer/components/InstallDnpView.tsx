@@ -23,7 +23,7 @@ import { isSetupWizardEmpty } from "../parsers/formDataParser";
 import { clearIsInstallingLog } from "services/isInstallingLogs/actions";
 import { continueIfCalleDisconnected } from "api/utils";
 import { enableAutoUpdatesForPackageWithConfirm } from "pages/system/components/AutoUpdates";
-import Warnings from "./Steps/Warnings";
+import Warnings, { getWarningToShow } from "./Steps/Warnings";
 import { CustomEndpoint, GatusEndpoint, RequestedDnp, UserSettingsAllDnps } from "@dappnode/types";
 import { diff } from "semver";
 import Button from "components/Button";
@@ -71,8 +71,7 @@ const InstallDnpView: React.FC<InstallDnpViewProps> = ({ dnp, progressLogs }) =>
     notificationsSettings
   } = dnp;
   const updateType = installedVersion && diff(installedVersion, semVersion);
-  const areUpdateWarnings =
-    manifest.warnings?.onPatchUpdate || manifest.warnings?.onMinorUpdate || manifest.warnings?.onMajorUpdate;
+  const hasWarningToShow = Boolean(getWarningToShow({ warnings: manifest.warnings, isInstalled, updateType }));
   const isCore = manifest.type === "dncore";
   const permissions = dnp.specialPermissions;
   const hasPermissions = Object.values(permissions).some((p) => p.length > 0);
@@ -270,7 +269,7 @@ const InstallDnpView: React.FC<InstallDnpViewProps> = ({ dnp, progressLogs }) =>
           updateType={updateType}
         />
       ),
-      available: manifest.warnings?.onInstall || (areUpdateWarnings && isInstalled && updateType)
+      available: hasWarningToShow
     },
     {
       name: "Disclaimer",
