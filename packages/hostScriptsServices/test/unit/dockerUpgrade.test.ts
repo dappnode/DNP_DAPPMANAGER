@@ -309,8 +309,11 @@ getIsDockerInstalledThroughApt() { isDockerInstalledThroughApt=${throughApt}; }
 upgradeDocker`);
     }
 
+    const packages = ["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"];
+
     beforeEach(() => {
-      stub("apt-get", "exit 0");
+      stubInstalledPackages("unattended-upgrades", ...packages);
+      stub("apt-get", 'echo "apt-get $*"');
       // dpkg --compare-versions <a> ge <b>, enough for x.y.z versions
       stub("dpkg", `[ "$2" = "$4" ] || [ "$(printf '%s\\n' "$2" "$4" | sort -V | head -n 1)" = "$4" ]`);
       fs.symlinkSync(which("sort") as string, path.join(binDir, "sort"));
@@ -320,8 +323,27 @@ upgradeDocker`);
       const { status, stdout } = upgrade();
       expect(status).to.equal(0);
       expect(stdout).to.not.contain("INSTALL").and.not.contain("INTERNET");
+      expect(stdout).not.to.contain("apt-get install");
       expect(stdout).to.contain("ALIAS");
       expect(fs.existsSync(dropIn)).to.equal(true);
+    });
+
+    for (const component of packages.slice(1)) {
+      it(`repairs a missing ${component} without reinstalling the engine`, () => {
+        stubInstalledPackages("unattended-upgrades", ...packages.filter((pkg) => pkg !== component));
+        const { status, stdout } = upgrade();
+        expect(status).to.equal(0);
+        expect(stdout.split("\n")).to.include(`apt-get install -y ${component}`);
+        expect(stdout).not.to.contain("INSTALL");
+      });
+    }
+
+    it("fails before creating an alias when Compose cannot be installed", () => {
+      stubInstalledPackages("unattended-upgrades", ...packages.slice(0, -1));
+      stub("apt-get", 'if [ "$1" = install ]; then exit 100; fi');
+      const { status, stdout } = upgrade();
+      expect(status).to.equal(1);
+      expect(stdout).not.to.contain("ALIAS").and.not.to.contain("Docker upgrade finished");
     });
 
     it("continues when the apt package index cannot be updated", () => {

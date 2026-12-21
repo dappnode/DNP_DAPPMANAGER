@@ -13,6 +13,7 @@
 export DEBIAN_FRONTEND=noninteractive
 # Own drop-in file: 50unattended-upgrades is rewritten by the core package and by the distribution
 DOCKER_APT_CONF_FILE="/etc/apt/apt.conf.d/52dappnode-docker"
+DOCKER_COMPONENTS=(docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin)
 LOG_FILE="/usr/src/dappnode/logs/docker_upgrade.log"
 
 # Initialize variables
@@ -291,14 +292,28 @@ function installDocker() {
     # IMPORTANT: This step MUST be skipped so unattended-upgrades will upgrade docker later on
     # MORE IMPORTANT: legacy docker-compose has as a dependency the older docker version
     # 2. Install Docker Engine, containerd, and Docker Compose.
-    log "Install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
-    apt-get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin -y 2>&1 | tee -a ${LOG_FILE}
-    if [ $? -ne 0 ]; then
-        log "Failed to install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin."
+    installDockerPackages docker-ce "${DOCKER_COMPONENTS[@]}"
+}
+
+function installDockerPackages() {
+    log "Installing $*"
+    apt-get install -y "$@" 2>&1 | tee -a "${LOG_FILE}"
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        log "Failed to install $*."
         exit 1
     fi
-    # 3. Verify that the Docker Engine installation is successful by running the hello-world image.
-    #docker run --rm hello-world && docker rmi hello-world
+}
+
+# A current engine can still be missing Compose or another required component.
+function installMissingDockerComponents() {
+    local package
+    local -a missing=()
+    for package in "${DOCKER_COMPONENTS[@]}"; do
+        isPackageInstalled "$package" || missing+=("$package")
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        installDockerPackages "${missing[@]}"
+    fi
 }
 
 # Check if docker-ce is installed through apt and the running version is the latest one
@@ -322,6 +337,7 @@ function upgradeDocker() {
 
     if isDockerUpToDate; then
         log "Docker ${dockerHostVersion} is already up to date, skipping its installation"
+        installMissingDockerComponents
     else
         internetAndDnsActive
         installDocker
