@@ -156,8 +156,13 @@ ensure_docker_command() {
     apt-get "${APT_OPTIONS[@]}" install docker-cli
 }
 
+# A oneshot service is "activating", not "active", for as long as its script runs
 is_service_active() {
-    type systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$SERVICE_NAME"
+    type systemctl >/dev/null 2>&1 || return 1
+    case "$(systemctl is-active "$SERVICE_NAME" 2>/dev/null)" in
+    active | activating) return 0 ;;
+    *) return 1 ;;
+    esac
 }
 
 #######################
