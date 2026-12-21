@@ -6,6 +6,30 @@ import RenderMarkdown from "components/RenderMarkdown";
 import Button from "components/Button";
 import { ReleaseType } from "semver";
 
+/**
+ * The one warning of the manifest that applies to this install or update, if any:
+ * `onInstall` before a first install, and the one for the update type before an update
+ */
+export function getWarningToShow({
+  warnings,
+  isInstalled,
+  updateType
+}: {
+  warnings: Manifest["warnings"];
+  isInstalled: RequestedDnp["isInstalled"];
+  updateType?: ReleaseType | null | "";
+}): { title: string; text: string } | null {
+  if (!warnings) return null;
+  if (!isInstalled) return warnings.onInstall ? { title: "Installation Warning", text: warnings.onInstall } : null;
+  if (updateType === "patch" && warnings.onPatchUpdate)
+    return { title: "Patch Update Warning", text: warnings.onPatchUpdate };
+  if (updateType === "minor" && warnings.onMinorUpdate)
+    return { title: "Minor Update Warning", text: warnings.onMinorUpdate };
+  if (updateType === "major" && warnings.onMajorUpdate)
+    return { title: "Major Update Warning", text: warnings.onMajorUpdate };
+  return null;
+}
+
 export default function Warnings({
   goNext,
   goBack,
@@ -19,7 +43,8 @@ export default function Warnings({
   isInstalled: RequestedDnp["isInstalled"];
   updateType?: ReleaseType | null | "";
 }) {
-  if (!warnings)
+  const warning = getWarningToShow({ warnings, isInstalled, updateType });
+  if (!warning)
     return (
       <Card>
         <div>No warnings to display</div>
@@ -28,51 +53,16 @@ export default function Warnings({
 
   return (
     <Card>
-      {isInstalled && warnings.onInstall ? (
-        <div>
-          <div className="card-section-header">
-            <span>
-              <strong>Installation Warning</strong>
-            </span>
-          </div>
-          <div>
-            <RenderMarkdown source={warnings.onInstall} />
-          </div>
+      <div>
+        <div className="card-section-header">
+          <span>
+            <strong>{warning.title}</strong>
+          </span>
         </div>
-      ) : updateType === "patch" && warnings.onPatchUpdate ? (
         <div>
-          <div className="card-section-header">
-            <span>
-              <strong>Patch Update Warning</strong>
-            </span>
-          </div>
-          <div>
-            <RenderMarkdown source={warnings.onPatchUpdate} />
-          </div>
+          <RenderMarkdown source={warning.text} />
         </div>
-      ) : updateType === "minor" && warnings.onMinorUpdate ? (
-        <div>
-          <div className="card-section-header">
-            <span>
-              <strong>Minor Update Warning</strong>
-            </span>
-          </div>
-          <div>
-            <RenderMarkdown source={warnings.onMinorUpdate} />
-          </div>
-        </div>
-      ) : updateType === "major" && warnings.onMajorUpdate ? (
-        <div>
-          <div className="card-section-header">
-            <span>
-              <strong>Major Update Warning</strong>
-            </span>
-          </div>
-          <div>
-            <RenderMarkdown source={warnings.onMajorUpdate} />
-          </div>
-        </div>
-      ) : null}
+      </div>
 
       <div className="button-group">
         <Button onClick={goBack}>Back</Button>
