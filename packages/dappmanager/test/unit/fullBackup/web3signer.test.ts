@@ -505,6 +505,33 @@ describe("fullBackup / web3signer", () => {
       expect(inspected.plans.clone.warnings.some((w) => w.includes("no slashing protection"))).to.equal(false);
     });
 
+    it("marks the staged files as the last copy before it removes any key", async () => {
+      const brain = fakeBrain([pk1, pk2]);
+      const keptDirs = (): string[] =>
+        fs
+          .readdirSync(params.FULL_BACKUP_DIR)
+          .filter((name) => fs.existsSync(path.join(params.FULL_BACKUP_DIR, name, "KEEP-removed-validator-keys")));
+      // If the dappmanager restarts from here on, the next backup must not sweep these files
+      let keptWhenDeleting: string[] = [];
+      const deleteKeys = brain.client.deleteKeys;
+      brain.client.deleteKeys = async (pubkeys) => {
+        keptWhenDeleting = keptDirs();
+        return deleteKeys(pubkeys);
+      };
+
+      await writeFullBackup({
+        password,
+        outDir,
+        keepValidatorsStopped: true,
+        encryptOptions: fast,
+        deps: backupDeps(brain.client, brain.events)
+      });
+
+      expect(keptWhenDeleting).to.have.length(1);
+      // The finished backup holds the keys now: nothing is left behind
+      expect(keptDirs()).to.deep.equal([]);
+    });
+
     it("a routine backup keeps the keys on this node and stores no slashing protection", async () => {
       const brain = fakeBrain([pk1, pk2]);
       const result = await writeFullBackup({

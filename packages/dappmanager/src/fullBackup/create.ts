@@ -413,6 +413,9 @@ async function stageWeb3signerForMove(
 
   let result: Awaited<ReturnType<typeof exportSlashingProtection>>;
   try {
+    // From here the staged files can be the last copy of the keys: mark the dir
+    // now, so a backup after a restart in the middle of this one leaves it alone
+    markStagingAsKept(ctx.staging.dir);
     exported.deleted = pubkeys;
     ctx.progress.step = "exporting";
     result = await exportSlashingProtection(client, pubkeys);
@@ -664,6 +667,10 @@ const KEPT_STAGING_MARKER = "KEEP-removed-validator-keys";
  * their cleanup: staging dirs, and files whose download link has expired.
  * Never a staging dir kept because it holds the last copy of removed keys
  */
+function markStagingAsKept(stagingDir: string): void {
+  fs.writeFileSync(path.join(stagingDir, KEPT_STAGING_MARKER), "", { mode: 0o600 });
+}
+
 function removeStaleFiles(dir: string): void {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const entryPath = path.join(dir, entry.name);
@@ -899,7 +906,7 @@ export async function writeFullBackup({
     if (keepStaging) {
       // The next backup sweeps this folder: mark the dir so it is left alone
       try {
-        fs.writeFileSync(path.join(staging.dir, KEPT_STAGING_MARKER), "", { mode: 0o600 });
+        markStagingAsKept(staging.dir);
       } catch (markError) {
         logs.error(`Full backup: could not mark ${staging.dir} to be kept`, markError);
       }
