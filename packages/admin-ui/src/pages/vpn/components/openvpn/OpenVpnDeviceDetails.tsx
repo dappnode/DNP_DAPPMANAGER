@@ -3,7 +3,7 @@ import { NavLink, useParams } from "react-router-dom";
 import { useApi } from "api";
 import ClipboardJS from "clipboard";
 // Own module
-import { rootPath, subPaths } from "../../data";
+import { basePath, subPaths } from "../../data";
 // Components
 import Form from "react-bootstrap/esm/Form";
 import Alert from "react-bootstrap/esm/Alert";
@@ -17,7 +17,6 @@ import ErrorView from "components/ErrorView";
 // Icons
 import { MdOpenInNew } from "react-icons/md";
 import { GoCopy } from "react-icons/go";
-import { urlJoin } from "utils/url";
 import { VpnDeviceCredentials } from "@dappnode/types";
 import SubTitle from "components/SubTitle";
 
@@ -35,7 +34,7 @@ function OpenVpnDeviceDetailsLoaded({ device }: { device: VpnDeviceCredentials }
       <header>
         <h5 className="card-title">{id || "Device not found"}</h5>
 
-        <NavLink to={urlJoin(rootPath, subPaths.openVpn)}>
+        <NavLink to={`/${basePath}/${subPaths.openVpn}`}>
           <Button>Back</Button>
         </NavLink>
       </header>
