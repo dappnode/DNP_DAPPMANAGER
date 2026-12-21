@@ -249,6 +249,8 @@ function useNexusChatState(): NexusChatContextValue {
           setMessages((prev) => {
             const next = prev.slice();
             const last = next[next.length - 1];
+            // The conversation can be deleted while its answer is still streaming
+            if (!last) return prev;
             next[next.length - 1] = { ...last, content: last.content + event.delta };
             return next;
           });
