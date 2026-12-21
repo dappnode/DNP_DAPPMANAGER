@@ -104,6 +104,8 @@ export const updateCore = (): AppThunk => async (dispatch, getState) => {
     // Call checkCoreUpdate to compute hide the "Update" warning and buttons
     dispatch(fetchCoreUpdateData());
   } catch (e) {
+    // Let the user try again: not in a `finally`, the "already updating" return above must not reset it
+    dispatch(updateUpdatingCore(false));
     console.error(`Error on updateCore: ${e.stack}`);
   }
 };
