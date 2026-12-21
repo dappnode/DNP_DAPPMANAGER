@@ -1,11 +1,11 @@
 export function parseUpnpErrors(terminalOutput: string): UpnpError {
-  if (isUpnpAvailable(terminalOutput)) return new UpnpError(terminalOutput, UPnPErrors.UPNP_NOT_AVAILABLE);
+  if (isUpnpNotAvailable(terminalOutput)) return new UpnpError(terminalOutput, UPnPErrors.UPNP_NOT_AVAILABLE);
   if (isNotExistingPort(terminalOutput)) return new UpnpError(terminalOutput, UPnPErrors.UPNP_NOT_PORT);
   return new UpnpError(terminalOutput, UPnPErrors.UNKNOWN);
 }
 
-function isUpnpAvailable(terminalOutput: string): boolean {
-  return !(
+function isUpnpNotAvailable(terminalOutput: string): boolean {
+  return (
     RegExp(/No IGD UPnP Device found/, "i").test(terminalOutput) ||
     RegExp(/No valid UPNP Internet Gateway Device/, "i").test(terminalOutput)
   );
@@ -35,7 +35,7 @@ export class UpnpError extends Error {
 // UNKNOWN: UPnP unclassified error
 // Research for more errors!
 export enum UPnPErrors {
-  "UPNP_NOT_AVAILABLE",
-  "UPNP_NOT_PORT",
-  "UNKNOWN"
+  UPNP_NOT_AVAILABLE,
+  UPNP_NOT_PORT,
+  UNKNOWN
 }
