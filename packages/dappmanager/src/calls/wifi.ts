@@ -16,7 +16,7 @@ export async function wifiReportGet(): Promise<WifiReport> {
   if (!wifiContainer) throw Error(`Wifi not installed`);
 
   // exitCode 0 means that wifi package was manually stopped. No errors
-  if (wifiContainer.exitCode === 0) wifiContainer.state === "paused";
+  if (wifiContainer.exitCode === 0) wifiContainer.state = "paused";
 
   let report;
   let info = "";
