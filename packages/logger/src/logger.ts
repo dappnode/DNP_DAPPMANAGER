@@ -1,11 +1,26 @@
 import * as logUserAction from "./logUserAction.js";
 import { logs } from "./logs.js";
+import { hiddenValue } from "./logSafeObjects.js";
 import { routesData, Routes } from "@dappnode/types";
 import { LoggerMiddleware, Args, Result } from "@dappnode/types";
 
+/**
+ * Hide secret args that logSafeObjects cannot tell by their name:
+ * - Positional strings. Only premium routes take them: the license or its hash
+ * - `key` of the premium routes: the license hash, which opens the backup node.
+ *   Other routes have a `key` that is not secret, e.g. trusted release keys
+ */
+function hideSecretArgs(route: string, args: Args): Args {
+  return args.map((arg) => {
+    if (typeof arg === "string") return hiddenValue;
+    if (route.startsWith("premium") && arg?.key) return { ...arg, key: hiddenValue };
+    return arg;
+  });
+}
+
 export const routesLogger: LoggerMiddleware = {
   onCall: (route: string, args: Args = []): void => {
-    logs.debug(`RPC call ${route} data`, args);
+    logs.debug(`RPC call ${route} data`, hideSecretArgs(route, args));
   },
 
   onSuccess: (route: string, result: Result, args: Args = []): void => {
@@ -14,7 +29,7 @@ export const routesLogger: LoggerMiddleware = {
         event: route,
         message: `${route} success`,
         result,
-        args
+        args: hideSecretArgs(route, args)
       });
       logs.info("RPC success", route);
     } else {
@@ -33,7 +48,7 @@ export const routesLogger: LoggerMiddleware = {
         event: route,
         message: error.message,
         stack: error.stack,
-        args
+        args: hideSecretArgs(route, args)
       });
     }
   }
