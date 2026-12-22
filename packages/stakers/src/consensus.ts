@@ -215,7 +215,7 @@ export class Consensus extends StakerComponent {
     if (network === Network.Mainnet || network === Network.Gnosis || network === Network.Hoodi) {
       const backupUrl = await this.getBackupIfActiveNoThrow(network);
       if (backupUrl) {
-        logs.info(`BACKUP ACTIVE, Setting BACKUP_BEACON_NODES for ${newConsensusDnpName} to ${backupUrl}`);
+        logs.info(`BACKUP ACTIVE, Setting BACKUP_BEACON_NODES for ${newConsensusDnpName}`);
         environment = {
           ...environment,
           validator: {
