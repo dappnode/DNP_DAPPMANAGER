@@ -10,13 +10,15 @@ import ErrorView from "components/ErrorView";
 import { prettyDnpName } from "utils/format";
 import humanFS from "utils/humanFileSize";
 import { ReqStatus } from "types";
-import { PackageBackup } from "@dappnode/types";
+import { PackageBackup, PackageBackupFailedItem } from "@dappnode/types";
+import { FailedItems } from "./FailedItems";
 
 type ProgressType = { label: string; percent?: number };
 type UploadReqStatus = ReqStatus<true, ProgressType>;
 
 export function BackupRestore({ dnpName, backup }: { dnpName: string; backup: PackageBackup[] }) {
   const [reqStatus, setReqStatus] = useState<UploadReqStatus>({});
+  const [failedItems, setFailedItems] = useState<PackageBackupFailedItem[]>([]);
   const isOnProgress = Boolean(reqStatus.loading !== undefined);
 
   /**
@@ -24,6 +26,7 @@ export function BackupRestore({ dnpName, backup }: { dnpName: string; backup: Pa
    */
   async function restoreBackup(file: File) {
     try {
+      setFailedItems([]);
       setReqStatus({ loading: { label: "Uploading file" } });
 
       const { fileId } = await apiRoutes.uploadFile(file, (progressData) => {
@@ -35,10 +38,16 @@ export function BackupRestore({ dnpName, backup }: { dnpName: string; backup: Pa
 
       setReqStatus({ loading: { label: "Restoring backup..." } });
 
-      await withToastNoThrow(() => api.backupRestore({ dnpName, backup, fileId }), {
-        message: `Restoring backup for ${prettyDnpName(dnpName)}...`,
-        onSuccess: `Restored backup for ${prettyDnpName(dnpName)}`
-      });
+      await withToastNoThrow(
+        async () => {
+          const restored = await api.backupRestore({ dnpName, backup, fileId });
+          setFailedItems(restored.failedItems);
+        },
+        {
+          message: `Restoring backup for ${prettyDnpName(dnpName)}...`,
+          onSuccess: `Restored backup for ${prettyDnpName(dnpName)}`
+        }
+      );
 
       setReqStatus({ result: true });
     } catch (e) {
@@ -83,6 +92,8 @@ export function BackupRestore({ dnpName, backup }: { dnpName: string; backup: Pa
           <ProgressBar now={reqStatus.loading.percent || 100} animated={true} label={reqStatus.loading.label || ""} />
         </div>
       )}
+
+      <FailedItems title="Backup restored, but these items were not:" items={failedItems} />
 
       {reqStatus.error && <ErrorView error={reqStatus.error} red hideIcon />}
     </>

@@ -89,7 +89,8 @@ volumes:
     /**
      * Do restore
      */
-    await backupRestore({ dnpName, fileId, backup });
+    const resultRestore = await backupRestore({ dnpName, fileId, backup });
+    expect(resultRestore.failedItems).to.deep.equal([]);
     // expect(resRestore.message).to.equal(
     //   "Restored backup test-backup.dnp.dappnode.eth, items: config, test",
     //   "Wrong response message for backupRestore"
@@ -103,9 +104,10 @@ volumes:
     //   "Backup test-backup.dnp.dappnode.eth, items: config, test",
     //   "Wrong response message for backupGet"
     // );
-    expect(resultGet).to.be.a("string");
-    // resultGet = "e08dbd0f654c0ae06c08570e731c8f14c079ec54ab7e58915d52290612b0a908"
-    expect(db.fileTransferPath.get(resultGet)).to.equal(filePath);
+    expect(resultGet.fileId).to.be.a("string");
+    expect(resultGet.failedItems).to.deep.equal([]);
+    // resultGet.fileId = "e08dbd0f654c0ae06c08570e731c8f14c079ec54ab7e58915d52290612b0a908"
+    expect(db.fileTransferPath.get(resultGet.fileId)).to.equal(filePath);
 
     /**
      * [NOTE] validate the generated file, assuming it's not deterministic

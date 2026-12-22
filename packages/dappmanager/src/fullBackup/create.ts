@@ -106,7 +106,7 @@ const defaultDeps: FullBackupDeps = {
  * SQLite side files: present only while the database is open. A cleanly
  * stopped package has none, which is not an error
  */
-const OPTIONAL_SIDE_FILE = /-(wal|shm|journal)$/;
+export const OPTIONAL_SIDE_FILE = /-(wal|shm|journal)$/;
 
 interface StageContext {
   deps: FullBackupDeps;

@@ -9,11 +9,12 @@ import ErrorView from "components/ErrorView";
 // Utils
 import { prettyDnpName } from "utils/format";
 import newTabProps from "utils/newTabProps";
-import { PackageBackup } from "@dappnode/types";
+import { PackageBackup, PackageBackupFailedItem } from "@dappnode/types";
 import { ReqStatus } from "types";
+import { FailedItems } from "./FailedItems";
 
 export function BackupDownload({ dnpName, backup }: { dnpName: string; backup: PackageBackup[] }) {
-  const [reqStatus, setReqStatus] = useState<ReqStatus<string>>({});
+  const [reqStatus, setReqStatus] = useState<ReqStatus<{ url: string; failedItems: PackageBackupFailedItem[] }>>({});
 
   /**
    * Prepares a backup for download
@@ -21,7 +22,7 @@ export function BackupDownload({ dnpName, backup }: { dnpName: string; backup: P
   async function prepareBackupForDownload() {
     try {
       setReqStatus({ loading: true });
-      const fileId = await withToast(() => api.backupGet({ dnpName, backup }), {
+      const { fileId, failedItems } = await withToast(() => api.backupGet({ dnpName, backup }), {
         message: `Preparing backup for ${prettyDnpName(dnpName)}...`,
         onSuccess: `Backup for ${prettyDnpName(dnpName)} ready`
       });
@@ -30,7 +31,7 @@ export function BackupDownload({ dnpName, backup }: { dnpName: string; backup: P
       const backupDownloadUrl = apiRoutes.downloadUrl({ fileId });
       window.open(backupDownloadUrl, "_newtab");
 
-      setReqStatus({ result: backupDownloadUrl });
+      setReqStatus({ result: { url: backupDownloadUrl, failedItems } });
     } catch (e) {
       setReqStatus({ error: e });
       console.error("Error on prepareBackupForDownload", e);
@@ -43,7 +44,7 @@ export function BackupDownload({ dnpName, backup }: { dnpName: string; backup: P
 
       {reqStatus.result ? (
         <>
-          <a href={reqStatus.result} {...newTabProps} className="no-a-style">
+          <a href={reqStatus.result.url} {...newTabProps} className="no-a-style">
             <Button variant="dappnode">Download backup</Button>
             <div
               style={{
@@ -55,6 +56,10 @@ export function BackupDownload({ dnpName, backup }: { dnpName: string; backup: P
               Allow browser pop-ups or click download
             </div>
           </a>
+          <FailedItems
+            title="Backup created, but these items are missing in it:"
+            items={reqStatus.result.failedItems}
+          />
           <Alert variant="warning" className="alert-download-sensitive">
             This backup may contain sensitive data such as private keys. Make sure to store it safely
           </Alert>
