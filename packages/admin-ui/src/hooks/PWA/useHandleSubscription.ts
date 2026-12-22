@@ -151,7 +151,6 @@ export function useHandleSubscription(): UseHandleSubscriptionResult {
         applicationServerKey
       });
       setSubscription(newSub);
-      console.log("New subscription:", newSub);
 
       const alias = `${device} - ${os !== "iOS" ? browser : ""} ${browser === "Unknown" ? "Browser" : ""}on ${os}${
         os === "Unknown" ? " OS" : ""
@@ -166,7 +165,6 @@ export function useHandleSubscription(): UseHandleSubscriptionResult {
         alias
       };
 
-      console.log("Subscription with alias:", subscriptionWithAlias);
       await api.notificationsPostSubscription({ subscription: subscriptionWithAlias });
       subscriptionsReq.revalidate();
     } catch (err) {
