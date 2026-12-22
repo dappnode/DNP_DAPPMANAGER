@@ -9,7 +9,8 @@ import { dockerGetBackupItem, listPackage, writeBackupArchive } from "@dappnode/
 // Utils
 import { shell } from "@dappnode/utils";
 import { validateBackupArray } from "../utils/index.js";
-import { PackageBackup } from "@dappnode/types";
+import { PackageBackup, PackageBackupFailedItem } from "@dappnode/types";
+import { OPTIONAL_SIDE_FILE } from "../fullBackup/create.js";
 import { canStopForBackup, stopPackageForBackup } from "../fullBackup/packageStop.js";
 import { isValidatorPackage } from "../fullBackup/coverage.js";
 
@@ -17,8 +18,16 @@ const tempTransferDir = params.TEMP_TRANSFER_DIR;
 
 /**
  * Does a backup of a DNP and sends it to the client for download.
+ * Packages can declare paths that do not always exist, so a missing item does
+ * not fail the backup: it is returned in `failedItems`
  */
-export async function backupGet({ dnpName, backup }: { dnpName: string; backup: PackageBackup[] }): Promise<string> {
+export async function backupGet({
+  dnpName,
+  backup
+}: {
+  dnpName: string;
+  backup: PackageBackup[];
+}): Promise<{ fileId: string; failedItems: PackageBackupFailedItem[] }> {
   if (!dnpName) throw Error("Argument dnpName must be defined");
   if (!backup) throw Error("Argument backup must be defined");
   if (!backup.length) throw Error("No backup items specified");
@@ -35,6 +44,7 @@ export async function backupGet({ dnpName, backup }: { dnpName: string; backup: 
   // Copy file from container to local file system
   try {
     const successfulBackups: string[] = [];
+    const failedItems: PackageBackupFailedItem[] = [];
     let lastError: Error | null = null;
     // Stop validators while copying so they cannot sign between the last
     // write of their slashing protection and the copy
@@ -54,7 +64,12 @@ export async function backupGet({ dnpName, backup }: { dnpName: string; backup: 
         } catch (e) {
           // Docker also answers 404 "No such container" if the container does not exist
           const pathNotFound = e.statusCode === 404 && e.message.includes("Could not find the file");
-          lastError = pathNotFound ? Error(`path ${fromPath} does not exist`) : e;
+          const error: Error = pathNotFound ? Error(`path ${fromPath} does not exist`) : e;
+          lastError = error;
+          // A cleanly closed SQLite database has no side files: nothing is missing
+          if (!(pathNotFound && OPTIONAL_SIDE_FILE.test(fromPath))) {
+            failedItems.push({ name, reason: error.message });
+          }
           logs.error("Error getting backup", { dnpName, name, fromPath }, e);
         }
       }
@@ -85,13 +100,16 @@ export async function backupGet({ dnpName, backup }: { dnpName: string; backup: 
     db.fileTransferPath.set(fileId, backupDirComp);
 
     // DEFER THIS ACTION: Clean intermediate file
-    setTimeout(() => {
-      fs.unlink(backupDirComp, (errFs) => {
-        if (errFs) logs.error(`Error deleting file: ${errFs.message}`);
-      });
-    }, 15 * 60 * 1000);
+    setTimeout(
+      () => {
+        fs.unlink(backupDirComp, (errFs) => {
+          if (errFs) logs.error(`Error deleting file: ${errFs.message}`);
+        });
+      },
+      15 * 60 * 1000
+    );
 
-    return fileId;
+    return { fileId, failedItems };
   } catch (e) {
     // In case of error delete the intermediate files of this backup to keep the disk space clean
     await shell(`rm -rf ${backupDir} ${backupDirComp}`);

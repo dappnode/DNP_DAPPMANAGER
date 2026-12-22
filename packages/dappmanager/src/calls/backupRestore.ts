@@ -7,7 +7,8 @@ import { dockerPutBackupItem, listPackage, readBackupArchive, tarListTopLevelNam
 import { packageRestart } from "./packageRestart.js";
 import { shell } from "@dappnode/utils";
 import { validateBackupArray } from "../utils/index.js";
-import { PackageBackup } from "@dappnode/types";
+import { PackageBackup, PackageBackupFailedItem } from "@dappnode/types";
+import { OPTIONAL_SIDE_FILE } from "../fullBackup/create.js";
 import { canStopForBackup, RestartPackage, stopPackageForBackup } from "../fullBackup/packageStop.js";
 
 const tempTransferDir = params.TEMP_TRANSFER_DIR;
@@ -23,7 +24,7 @@ export async function backupRestore({
   dnpName: string;
   backup: PackageBackup[];
   fileId: string;
-}): Promise<void> {
+}): Promise<{ failedItems: PackageBackupFailedItem[] }> {
   if (!dnpName) throw Error("Argument dnpName must be defined");
   if (!fileId) throw Error("Argument fileId must be defined");
   if (!backup) throw Error("Argument backup must be defined");
@@ -54,6 +55,7 @@ export async function backupRestore({
     const backupNames = await tarListTopLevelNames(readBackupArchive(backupDirCompressed));
 
     const successfulBackups: string[] = [];
+    const failedItems: PackageBackupFailedItem[] = [];
     let lastError: Error | null = null;
 
     // Stop the package so the files are not replaced under a running
@@ -77,6 +79,8 @@ export async function backupRestore({
         successfulBackups.push(name);
       } catch (e) {
         lastError = e;
+        // A backup of a cleanly closed SQLite database has no side files
+        if (backupNames.has(name) || !OPTIONAL_SIDE_FILE.test(toPath)) failedItems.push({ name, reason: e.message });
         logs.error("Error restoring backup", { dnpName, name, toPath }, e);
       }
     }
@@ -93,6 +97,8 @@ export async function backupRestore({
 
     // Clean intermediate file
     await shell(`rm -rf ${backupDirCompressed}`);
+
+    return { failedItems };
   } catch (e) {
     // In case of error delete the intermediate file of this restore to keep the disk space clean
     await shell(`rm -rf ${backupDirCompressed}`);

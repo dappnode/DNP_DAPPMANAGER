@@ -152,6 +152,12 @@ export interface PackageBackup {
   service?: string;
 }
 
+/** Item that a package backup or restore could not copy */
+export interface PackageBackupFailedItem {
+  name: string;
+  reason: string;
+}
+
 export interface Dependencies {
   [dependencyName: string]: string;
 }
