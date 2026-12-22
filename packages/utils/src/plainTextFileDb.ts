@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { writeFileAtomic } from "./writeFileAtomic.js";
 
 export class PlainTextFileDb {
   private filepath: string;
@@ -19,7 +20,7 @@ export class PlainTextFileDb {
 
   write(data: string): void {
     fs.mkdirSync(path.dirname(this.filepath), { recursive: true });
-    fs.writeFileSync(this.filepath, data);
+    writeFileAtomic(this.filepath, data);
   }
 
   del(): void {
