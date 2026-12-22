@@ -1,6 +1,7 @@
 export { applyRecursivelyToStringValues } from "./applyRecursivelyToStringValues.js";
 export { JsonFileDb } from "./jsonFileDb.js";
 export { PlainTextFileDb } from "./plainTextFileDb.js";
+export { writeFileAtomic } from "./writeFileAtomic.js";
 export { validatePath } from "./validatePath.js";
 export { isNotFoundError } from "./isNotFoundError.js";
 export { yamlParse, yamlDump } from "./yaml.js";
