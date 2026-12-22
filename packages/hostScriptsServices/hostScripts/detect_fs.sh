@@ -3,6 +3,14 @@
 # Script to detect and list possible mountpoints to be used in Dappnode as bind volumes.
 #
 
+# The vendor and model are written by the manufacturer and can have any character
+json_escape() {
+  local value=${1//[[:cntrl:]]/}
+  value=${value//\\/\\\\}
+  value=${value//\"/\\\"}
+  echo -n "$value"
+}
+
 IFS=$'\n'
 echo -n "["
 for line in $(df -lPTB1 | grep ^/); do
@@ -12,15 +20,12 @@ for line in $(df -lPTB1 | grep ^/); do
     free=$(echo "$line" | awk '{ print $5 }')
     used=$(echo "$line" | awk '{ print $4 }')
     total=$(echo "$line" | awk '{ print $3 }')
-    partition=$(echo "$line" | awk '{ print $1 }' | xargs basename)
-    link=$(readlink -f "/sys/class/block/$partition/..")
-    if [ -z ${link+x} ]; then
-      device="$(echo $link | xargs basename || true)"
-    else
-      device=true
-    fi
-    model="$(lsblk -no MODEL /dev/$device 2>/dev/null | sed -e 's/[[:space:]]*$//' || true)"
-    vendor="$(lsblk -no VENDOR /dev/$device 2>/dev/null | sed -e 's/[[:space:]]*$//' || true)"
+    # Vendor and model belong to the disk, not to its partitions. A disk without partitions has no parent
+    partition=$(echo "$line" | awk '{ print $1 }')
+    disk=$(lsblk -dno PKNAME "$partition" 2>/dev/null)
+    device="${disk:+/dev/}${disk:-$partition}"
+    model="$(lsblk -dno MODEL "$device" 2>/dev/null | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    vendor="$(lsblk -dno VENDOR "$device" 2>/dev/null | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
     # Detect devices mounted with usbmount, and grab a deterministic mount point
     usbmount_symlink=""
@@ -33,7 +38,7 @@ for line in $(df -lPTB1 | grep ^/); do
 
     # print in JSON format
     [[ "$NEXT" != "true" ]] || echo -n ","
-    echo -n "{\"mountpoint\": \"$mountpoint\", \"use\": \"$use\", \"free\": \"$free\", \"used\": \"$used\", \"total\": \"$total\", \"vendor\": \"$vendor\", \"model\": \"$model\"}"
+    echo -n "{\"mountpoint\": \"$(json_escape "$mountpoint")\", \"use\": \"$use\", \"free\": \"$free\", \"used\": \"$used\", \"total\": \"$total\", \"vendor\": \"$(json_escape "$vendor")\", \"model\": \"$(json_escape "$model")\"}"
     NEXT=true
   fi
 done
