@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import zlib from "zlib";
 import crypto from "crypto";
-import { Transform } from "stream";
+import { Transform, Writable } from "stream";
 import { pipeline } from "stream/promises";
 import tar from "tar-stream";
 import * as db from "@dappnode/db";
@@ -25,8 +25,13 @@ import {
   Manifest
 } from "@dappnode/types";
 import { getVersionData } from "../utils/getVersionData.js";
-import { createFileTransferId, registerTempTransferFile, TEMP_TRANSFER_TTL_MS } from "../uploads/tempTransfer.js";
-import { createEncryptStream, EncryptOptions } from "./format.js";
+import {
+  createFileTransferId,
+  HTTP_UPLOAD_MAX_FILE_SIZE_BYTES,
+  registerTempTransferFile,
+  TEMP_TRANSFER_TTL_MS
+} from "../uploads/tempTransfer.js";
+import { createEncryptStream, EncryptOptions, MAX_EXTRACTED_BYTES } from "./format.js";
 import { cacheDbIncludedKeys, mainDbIncludedKeys, nexusDbIncludedKeys, pickKeys } from "./dbKeys.js";
 import {
   getCoverage,
@@ -108,8 +113,22 @@ const defaultDeps: FullBackupDeps = {
  */
 export const OPTIONAL_SIDE_FILE = /-(wal|shm|journal)$/;
 
+/** What a restore accepts. A larger backup can be created but never restored */
+export interface BackupSizeLimits {
+  /** Content of the archive, before it is compressed */
+  extractedBytes: number;
+  /** The backup file, which is uploaded to restore it */
+  fileBytes: number;
+}
+
+const restoreSizeLimits: BackupSizeLimits = {
+  extractedBytes: MAX_EXTRACTED_BYTES,
+  fileBytes: HTTP_UPLOAD_MAX_FILE_SIZE_BYTES
+};
+
 interface StageContext {
   deps: FullBackupDeps;
+  sizeLimits: BackupSizeLimits;
   staging: Staging;
   warnings: string[];
   /** The admin is moving or reinstalling this node: validators stay stopped */
@@ -186,6 +205,11 @@ class Staging {
   /** Host path of a staged file */
   sourcePath(archivePath: string): string {
     return path.join(this.dir, archivePath);
+  }
+
+  /** Bytes of all the staged files, as they are written to the archive */
+  totalBytes(): number {
+    return this.files.reduce((total, file) => total + fs.statSync(file.sourcePath).size, 0);
   }
 
   async writeStream(archivePath: string, stream: NodeJS.ReadableStream): Promise<string> {
@@ -372,10 +396,11 @@ async function checkWeb3signersCanExport(ctx: StageContext, packages: InstalledP
  *    the keystore files
  * 2. Check that the copy restores every key loaded in Web3Signer, or stop
  *    here: a key that is not in it would be lost
- * 3. Delete those keys through the Staking Brain. Web3Signer returns the
+ * 3. Check that the backup is not too large to be restored
+ * 4. Delete those keys through the Staking Brain. Web3Signer returns the
  *    EIP-3076 interchange of the deleted keys, exact at that moment, and
  *    this node can no longer sign with them, even if restarted
- * 4. Store the interchange and stop the package
+ * 5. Store the interchange and stop the package
  */
 async function stageWeb3signerForMove(
   ctx: StageContext,
@@ -411,6 +436,9 @@ async function stageWeb3signerForMove(
       `${pkg.dnpName}: ${e.message}. Nothing was removed from it: create the backup without "I am moving or reinstalling this Dappnode"`
     );
   }
+
+  // Everything else is already staged, see movingOrder
+  await assertRestorableSize(ctx.staging, ctx.sizeLimits);
 
   let result: Awaited<ReturnType<typeof exportSlashingProtection>>;
   try {
@@ -660,6 +688,62 @@ async function assertFreeDiskSpace(dir: string, stagedBytes = 0): Promise<void> 
   }
 }
 
+/**
+ * When moving, Web3Signers are staged last: their keys are removed once the
+ * rest of the backup is on disk and its size is known
+ */
+function movingOrder(packages: InstalledPackageData[]): InstalledPackageData[] {
+  const isSigner = (pkg: InstalledPackageData): boolean => isWeb3signerPackage(pkg.dnpName);
+  return [...packages.filter((pkg) => !isSigner(pkg)), ...packages.filter(isSigner)];
+}
+
+/** Why a backup of this size could not be restored, or null if it can */
+function describeOversize(
+  staging: Staging,
+  limits: BackupSizeLimits,
+  sizes: { extractedBytes: number; fileBytes?: number }
+): string | null {
+  const mib = (bytes: number): number => Math.ceil(bytes / 1024 / 1024);
+  const reason =
+    sizes.extractedBytes > limits.extractedBytes
+      ? `it holds ${mib(sizes.extractedBytes)} MiB of data and a restore accepts up to ${mib(limits.extractedBytes)} MiB`
+      : sizes.fileBytes && sizes.fileBytes > limits.fileBytes
+        ? `its file takes ${mib(sizes.fileBytes)} MiB and a restore accepts files of up to ${mib(limits.fileBytes)} MiB`
+        : null;
+  if (!reason) return null;
+  const [largest] = staging.files
+    .map(({ archivePath, sourcePath }) => ({ archivePath, size: fs.statSync(sourcePath).size }))
+    .sort((a, b) => b.size - a.size);
+  return `The backup is too large to be restored: ${reason}. Its largest item is ${largest.archivePath} (${mib(largest.size)} MiB)`;
+}
+
+/** Bytes the staged files take once compressed. Encryption adds almost nothing to it */
+async function compressedBytes(staging: Staging): Promise<number> {
+  let total = 0;
+  for (const { sourcePath } of staging.files) {
+    const count = new Writable({
+      write: (chunk: Buffer, _encoding, callback) => {
+        total += chunk.length;
+        callback();
+      }
+    });
+    await pipeline(fs.createReadStream(sourcePath), zlib.createGzip(), count);
+  }
+  return total;
+}
+
+/**
+ * Throws if the staged files make a backup that could not be restored. They
+ * are compressed to measure them only if they might not fit uncompressed
+ */
+async function assertRestorableSize(staging: Staging, limits: BackupSizeLimits): Promise<void> {
+  const extractedBytes = staging.totalBytes();
+  const mustMeasure = extractedBytes <= limits.extractedBytes && extractedBytes > limits.fileBytes;
+  const fileBytes = mustMeasure ? await compressedBytes(staging) : undefined;
+  const oversize = describeOversize(staging, limits, { extractedBytes, fileBytes });
+  if (oversize) throw Error(oversize);
+}
+
 /** Marks a staging dir that holds the last copy of validator keys removed from this node */
 const KEPT_STAGING_MARKER = "KEEP-removed-validator-keys";
 
@@ -751,6 +835,7 @@ export async function writeFullBackup({
   pendingDir,
   skipValidatorData = false,
   encryptOptions,
+  sizeLimits = restoreSizeLimits,
   deps = defaultDeps
 }: {
   password: string;
@@ -770,6 +855,8 @@ export async function writeFullBackup({
   skipValidatorData?: boolean;
   /** For tests only: cheaper KDF parameters */
   encryptOptions?: EncryptOptions;
+  /** For tests only: smaller limits */
+  sizeLimits?: BackupSizeLimits;
   deps?: FullBackupDeps;
 }): Promise<{
   filePath: string;
@@ -807,6 +894,7 @@ export async function writeFullBackup({
   const outPath = path.join(outDir, fileName);
   const ctx: StageContext = {
     deps,
+    sizeLimits,
     staging,
     warnings: [],
     keepValidatorsStopped,
@@ -836,7 +924,7 @@ export async function writeFullBackup({
 
     const packages: FullBackupPackageEntry[] = [];
     progress.packagesTotal = installed.length;
-    for (const pkg of installed) {
+    for (const pkg of keepValidatorsStopped ? movingOrder(installed) : installed) {
       progress.step = "copying";
       progress.dnpName = pkg.dnpName;
       const entry = await stagePackage(ctx, pkg);
@@ -856,12 +944,23 @@ export async function writeFullBackup({
     };
 
     progress.step = "archiving";
-    progress.archiveTotalBytes = staging.files.reduce((total, file) => total + fs.statSync(file.sourcePath).size, 0);
+    progress.archiveTotalBytes = staging.totalBytes();
+    const extractedBytes = progress.archiveTotalBytes + Buffer.byteLength(JSON.stringify(manifest, null, 2));
+    // A move cannot go on without a backup that restores. A routine backup
+    // changed nothing on this node: keep it, with a warning
+    const checkSize = (sizes: { extractedBytes: number; fileBytes?: number }): void => {
+      const oversize = describeOversize(staging, sizeLimits, sizes);
+      if (oversize && keepValidatorsStopped) throw Error(oversize);
+      if (oversize && !warnings.includes(oversize)) warnings.push(oversize);
+    };
+    checkSize({ extractedBytes });
     await writeArchive(outPath, manifest, staging, password, encryptOptions, (bytes) => {
       progress.archivedBytes += bytes;
     });
 
     const { size } = fs.statSync(outPath);
+    // Both sizes are exact now. If it throws, removed keys are imported back
+    checkSize({ extractedBytes, fileBytes: size });
     logs.info(`Full backup written: ${packages.length} packages, ${size} bytes, ${warnings.length} warnings`);
     const slashingProtectionExported = packages.flatMap((pkg) =>
       pkg.slashingProtection ? [{ dnpName: pkg.dnpName, validatorCount: pkg.slashingProtection.pubkeys.length }] : []

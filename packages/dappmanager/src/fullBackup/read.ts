@@ -4,11 +4,9 @@ import zlib from "zlib";
 import { pipeline } from "stream/promises";
 import tar from "tar-stream";
 import { FullBackupManifest } from "@dappnode/types";
-import { createDecryptStream } from "./format.js";
+import { createDecryptStream, MAX_EXTRACTED_BYTES } from "./format.js";
 import { MANIFEST_ARCHIVE_PATH } from "./create.js";
 
-/** A backup without volumes is small: refuse to extract more than this */
-const MAX_EXTRACTED_BYTES = 8 * 1024 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 
 export class BackupArchiveError extends Error {

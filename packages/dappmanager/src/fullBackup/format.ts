@@ -55,6 +55,9 @@ const KDF_BOUNDS = { log2N: [14, 20], r: [1, 16], p: [1, 4] } as const;
 const CHUNK_BOUNDS = [12, 20] as const;
 const MAX_SCRYPT_MEMORY_BYTES = 1024 * 1024 * 1024;
 
+/** A backup without volumes is small: a restore refuses to extract more than this */
+export const MAX_EXTRACTED_BYTES = 8 * 1024 * 1024 * 1024;
+
 export class BackupDecryptionError extends Error {
   constructor(message: string) {
     super(message);

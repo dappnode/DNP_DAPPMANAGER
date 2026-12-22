@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { Readable } from "stream";
@@ -530,6 +531,107 @@ describe("fullBackup / web3signer", () => {
       expect(keptWhenDeleting).to.have.length(1);
       // The finished backup holds the keys now: nothing is left behind
       expect(keptDirs()).to.deep.equal([]);
+    });
+
+    describe("size limits", () => {
+      const app = "big-app.dnp.dappnode.eth";
+      const appDir = path.join(params.REPO_DIR, app);
+      const mib = 1024 * 1024;
+      const noLimit = Number.MAX_SAFE_INTEGER;
+
+      before(() => {
+        fs.mkdirSync(appDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(appDir, "dappnode_package.json"),
+          JSON.stringify({ name: app, version: "1.0.0", backup: [{ name: "data", path: "/data" }] })
+        );
+      });
+      after(() => fs.rmSync(appDir, { recursive: true, force: true }));
+
+      /** A node with a Web3Signer, listed first, and a package with this data */
+      function nodeWithBigApp(data: Buffer): { brain: ReturnType<typeof fakeBrain>; deps: FullBackupDeps } {
+        const brain = fakeBrain([pk1, pk2]);
+        const deps = backupDeps(brain.client, brain.events);
+        const appPkg = {
+          dnpName: app,
+          version: "1.0.0",
+          isCore: false,
+          containers: [{ containerName: app, serviceName: app, dnpName: app, running: true, volumes: [] }]
+        } as unknown as InstalledPackageData;
+        return {
+          brain,
+          deps: {
+            ...deps,
+            listPackages: async () => [signerPkg(), appPkg],
+            getArchive: async (container, archivePath) =>
+              archivePath === "/data" ? Readable.from([data]) : deps.getArchive(container, archivePath)
+          }
+        };
+      }
+      const args = { password, outDir, encryptOptions: fast };
+
+      it("a moving backup with too much data fails before any key is removed", async () => {
+        const { brain, deps } = nodeWithBigApp(Buffer.alloc(2 * mib));
+        const sizeLimits = { extractedBytes: mib, fileBytes: noLimit };
+        await expectRejects(
+          writeFullBackup({ ...args, keepValidatorsStopped: true, sizeLimits, deps }),
+          /too large to be restored: it holds 3 MiB .* accepts up to 1 MiB.* packages\/big-app.*data\.tar \(2 MiB\)/
+        );
+        expect(brain.events.filter((event) => event.startsWith("delete"))).to.deep.equal([]);
+        expect(brain.keys.size).to.equal(2);
+        expect(fs.existsSync(outDir) ? fs.readdirSync(outDir) : []).to.deep.equal([]);
+      });
+
+      it("a moving backup whose file would be too large fails before any key is removed", async () => {
+        const { brain, deps } = nodeWithBigApp(crypto.randomBytes(2 * mib));
+        const sizeLimits = { extractedBytes: noLimit, fileBytes: mib };
+        await expectRejects(
+          writeFullBackup({ ...args, keepValidatorsStopped: true, sizeLimits, deps }),
+          /too large to be restored: its file takes 3 MiB .* up to 1 MiB/
+        );
+        expect(brain.events.filter((event) => event.startsWith("delete"))).to.deep.equal([]);
+      });
+
+      it("a moving backup that fits once compressed is created", async () => {
+        const { brain, deps } = nodeWithBigApp(Buffer.alloc(2 * mib));
+        const sizeLimits = { extractedBytes: noLimit, fileBytes: mib };
+        const result = await writeFullBackup({ ...args, keepValidatorsStopped: true, sizeLimits, deps });
+        expect(result.warnings).to.deep.equal([]);
+        expect(brain.keys.size).to.equal(0);
+      });
+
+      it("imports the keys back if the finished file turns out too large", async () => {
+        const { brain, deps } = nodeWithBigApp(Buffer.alloc(0));
+        // The slashing protection, written after the keys are removed, is what does not fit
+        const deleteKeys = brain.client.deleteKeys;
+        brain.client.deleteKeys = async (pubkeys) => {
+          const response = await deleteKeys(pubkeys);
+          const interchange = interchangeOf(pubkeys);
+          interchange.data[0].signed_attestations = [crypto.randomBytes(2 * mib).toString("hex")];
+          return { ...response, slashing_protection: JSON.stringify(interchange) };
+        };
+        const sizeLimits = { extractedBytes: noLimit, fileBytes: mib };
+        await expectRejects(
+          writeFullBackup({ ...args, keepValidatorsStopped: true, sizeLimits, deps }),
+          /its file takes .*2 validator keys were imported back/
+        );
+        expect(brain.keys.size).to.equal(2);
+      });
+
+      it("a routine backup is still created, with a warning", async () => {
+        const { deps } = nodeWithBigApp(crypto.randomBytes(2 * mib));
+        const tooLarge = await writeFullBackup({
+          ...args,
+          sizeLimits: { extractedBytes: noLimit, fileBytes: mib },
+          deps
+        });
+        expect(fs.existsSync(tooLarge.filePath)).to.equal(true);
+        expect(tooLarge.warnings).to.have.length(1);
+        expect(tooLarge.warnings[0]).to.include("too large to be restored");
+
+        const normal = await writeFullBackup({ ...args, deps });
+        expect(normal.warnings).to.deep.equal([]);
+      });
     });
 
     it("a routine backup keeps the keys on this node and stores no slashing protection", async () => {
