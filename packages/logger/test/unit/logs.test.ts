@@ -113,4 +113,30 @@ describe("Util: logs", () => {
       }
     ]);
   });
+
+  it("should treat strings in arrays like any other string", () => {
+    expect(
+      logSafeObjects({
+        apiKeys: ["key-1", "key-2"],
+        files: ["data:text/plain;base64,SGVsbG8", "1".repeat(2 * maxLength)],
+        ids: ["a", 1, null]
+      })
+    ).to.deep.equal({
+      apiKeys: ["**********", "**********"],
+      files: ["data:text/plain", "1".repeat(maxLength)],
+      ids: ["a", 1, null]
+    });
+  });
+
+  it("should hide credentials in URLs and keep the rest of the URL", () => {
+    expect(
+      logSafeObjects({
+        BACKUP_BEACON_NODES: "https://license-hash:@mainnet.beacon.dappnode.io",
+        url: "https://dappnode.io/@user"
+      })
+    ).to.deep.equal({
+      BACKUP_BEACON_NODES: "https://**********@mainnet.beacon.dappnode.io",
+      url: "https://dappnode.io/@user"
+    });
+  });
 });
