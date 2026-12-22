@@ -22,7 +22,8 @@ import { planRestore } from "./plan.js";
 import { isSelectedStakerClient, isUnselectedStakerClient } from "./stakerClients.js";
 import { activeServices } from "./packageStop.js";
 import { extractBackup, extractedFilePath, readExtractedJson } from "./read.js";
-import { validateBackupPassword } from "./create.js";
+import { getFullBackupStatus, validateBackupPassword } from "./create.js";
+import { getRestoreDir, isRestoreRunning, jobPath, readJob, RestoreJob, restoreState } from "./restoreState.js";
 import {
   BrainClient,
   findWeb3signerItems,
@@ -36,6 +37,8 @@ import {
 } from "./web3signer.js";
 
 const AUTO_UPDATE_SETTINGS_KEY = "auto-update-settings";
+
+export { getRestoreDir };
 
 /** External effects of a restore, injectable for tests */
 export interface RestoreDeps {
@@ -93,42 +96,7 @@ export interface RestoreDeps {
   clearProgress: () => void;
 }
 
-interface RestoreJob extends FullBackupRestoreStatus {
-  status: "running" | "done" | "failed";
-  mode: FullBackupRestoreMode;
-  /**
-   * What each package step does, decided when the restore started. The steps
-   * never plan again from the node's state: after a restart mid-step the
-   * package is already installed, stopped and still without its data
-   */
-  packagePlans: FullBackupRestorePackagePlan[];
-  /** Auto-update settings before the restore paused them */
-  previousAutoUpdateSettings: unknown;
-  /**
-   * Services of each package that ran on this node when the restore started.
-   * A step that runs again after a restart has stopped them itself.
-   * Absent in jobs started before it was recorded
-   */
-  runningHere?: Record<string, string[]>;
-}
-
-export function getRestoreDir(): string {
-  return path.join(params.DNCORE_DIR, "full-backup-restore");
-}
-const jobPath = (): string => path.join(getRestoreDir(), "job.json");
 const extractDir = (): string => path.join(getRestoreDir(), "extracted");
-
-let runningJob: Promise<void> | null = null;
-/** startRestore is extracting a backup and has not registered its job yet */
-let starting = false;
-
-function readJob(): RestoreJob | null {
-  try {
-    return JSON.parse(fs.readFileSync(jobPath(), "utf8"));
-  } catch {
-    return null;
-  }
-}
 
 function saveJob(job: RestoreJob): void {
   fs.mkdirSync(getRestoreDir(), { recursive: true, mode: 0o700 });
@@ -146,11 +114,7 @@ export function getRestoreStatus(): FullBackupRestoreStatus {
 
 /** Resolves when the restore running in this process finishes. For tests */
 export async function waitForRestoreJob(): Promise<void> {
-  await runningJob;
-}
-
-export function isRestoreRunning(): boolean {
-  return runningJob !== null || starting || readJob()?.status === "running";
+  await restoreState.runningJob;
 }
 
 /** Decrypted backup content must not stay on disk once the job ends */
@@ -345,21 +309,24 @@ export async function startRestore({
     throw Error("restoreDataFor must be a list of package names");
   }
   if (isRestoreRunning()) throw Error("A restore is already running");
+  if (getFullBackupStatus().inProgress) {
+    throw Error("A backup is being created. Wait until it finishes before you restore one");
+  }
 
   // Claimed before the first await: a second request arriving while this one
   // extracts would wipe the folder both extract into
-  starting = true;
+  restoreState.starting = true;
   try {
     const job = await prepareJob({ filePath, password, mode, restoreDataFor, confirmValidatorsOff, deps });
-    runningJob = runJob(job, deps, password).finally(() => {
-      runningJob = null;
+    restoreState.runningJob = runJob(job, deps, password).finally(() => {
+      restoreState.runningJob = null;
     });
   } catch (e) {
     // No job is left to remove the decrypted backup when it ends
     cleanupExtracted();
     throw e;
   } finally {
-    starting = false;
+    restoreState.starting = false;
   }
 }
 
@@ -434,7 +401,7 @@ async function prepareJob({
  */
 export function resumeRestoreIfInterrupted(deps: RestoreDeps): void {
   const job = readJob();
-  if (!job || job.status !== "running" || runningJob) return;
+  if (!job || job.status !== "running" || restoreState.runningJob) return;
   const snapshot = job.steps.find((s) => s.id === "snapshot");
   if (snapshot?.status !== "done") {
     if (snapshot) Object.assign(snapshot, { status: "failed", error: "Interrupted before anything was changed" });
@@ -445,8 +412,8 @@ export function resumeRestoreIfInterrupted(deps: RestoreDeps): void {
     return;
   }
   logs.info("Resuming interrupted full backup restore");
-  runningJob = runJob(job, deps, null).finally(() => {
-    runningJob = null;
+  restoreState.runningJob = runJob(job, deps, null).finally(() => {
+    restoreState.runningJob = null;
   });
 }
 

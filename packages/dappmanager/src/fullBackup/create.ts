@@ -54,6 +54,7 @@ import {
   waitForBrain
 } from "./web3signer.js";
 import { getPendingBackupDir, keepPendingBackup } from "./pending.js";
+import { isRestoreRunning } from "./restoreState.js";
 
 export const FULL_BACKUP_PASSWORD_MIN_LENGTH = 10;
 const FULL_BACKUP_PASSWORD_MAX_LENGTH = 1024;
@@ -929,6 +930,8 @@ export async function createFullBackup(args: {
   deps?: FullBackupDeps;
 }): Promise<FullBackupCreateResult> {
   validateBackupPassword(args.password);
+  // Not in writeFullBackup: a restore takes its safety snapshot with it
+  if (isRestoreRunning()) throw Error("A restore is running. Wait until it finishes before you create a backup");
   if (backupInProgress) throw Error("A backup is already being created");
   // Only backups made for download are reported by getFullBackupStatus, not the snapshot a restore takes
   lastBackup = undefined;
