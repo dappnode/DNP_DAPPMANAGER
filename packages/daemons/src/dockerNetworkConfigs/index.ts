@@ -93,7 +93,8 @@ async function ensureDockerNetworkConfig({
         await dockerComposeUpPackage({
           composeArgs: { dnpName: pkg.dnpName },
           upAll: false,
-          dockerComposeUpOptions: { noRecreate: true }
+          dockerComposeUpOptions: { noRecreate: true },
+          waitIfBusy: false // the next run will do it
         }).catch((error) =>
           logs.error(`Failed to run docker compose up --no-recreate for package ${pkg.dnpName}: ${error.message}`)
         );

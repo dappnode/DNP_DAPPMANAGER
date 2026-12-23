@@ -31,7 +31,6 @@ export async function packageSetEnvironment({
 
   compose.write();
 
-  const containersStatus = await getContainersStatus({ dnpName });
   // Packages sharing PID or must be recreated:
   // - Packages sharing PID must be recreated to ensure startup order
   // DAPPMANAGER patch
@@ -45,7 +44,7 @@ export async function packageSetEnvironment({
     await dockerComposeUpPackage({
       composeArgs: { dnpName },
       upAll: false,
-      containersStatus,
+      containersStatus: () => getContainersStatus({ dnpName }),
       dockerComposeUpOptions: {
         forceRecreate: packageInstalledHasPid(compose.compose)
       }

@@ -2,7 +2,7 @@ import { eventBus } from "@dappnode/eventbus";
 import { params } from "@dappnode/params";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
 import { PortMapping } from "@dappnode/types";
-import { mapValues } from "lodash-es";
+import { mapValues, once } from "lodash-es";
 import { getContainersStatus, dockerComposeUpPackage, listPackage } from "@dappnode/dockerapi";
 import { packageInstalledHasPid } from "@dappnode/utils";
 
@@ -38,7 +38,8 @@ export async function packageSetPortMappings({
 
   compose.write();
 
-  const containersStatus = await getContainersStatus({ dnpName });
+  // Read it only once, before the first `up`: if that one fails it may leave containers created
+  const containersStatus = once(() => getContainersStatus({ dnpName }));
 
   const dockerComposeUpOptions = (packageInstalledHasPid(compose.compose) && { forceRecreate: true }) || {};
 
