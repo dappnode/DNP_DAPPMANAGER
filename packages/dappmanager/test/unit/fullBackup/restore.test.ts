@@ -15,7 +15,7 @@ import {
   PackageContainer,
   UserSettings
 } from "@dappnode/types";
-import { FullBackupDeps, writeFullBackup } from "../../../src/fullBackup/create.js";
+import { createFullBackup, FullBackupDeps, writeFullBackup } from "../../../src/fullBackup/create.js";
 import { createDecryptStream, createEncryptStream, EncryptOptions } from "../../../src/fullBackup/format.js";
 import { extractBackup } from "../../../src/fullBackup/read.js";
 import {
@@ -718,6 +718,51 @@ describe("fullBackup / restore", () => {
     const status = getRestoreStatus();
     expect(status.status, JSON.stringify(status.steps)).to.equal("done");
     expect(calls.filter((c) => c === "snapshot")).to.have.length(1);
+  });
+
+  it("does not create a backup while a restore runs", async () => {
+    const { deps } = fakeNode([]);
+    const restore = startRestore({
+      filePath: backupFile,
+      password,
+      mode: "clone",
+      confirmValidatorsOff: true,
+      deps
+    });
+    // While it extracts, and once its steps run
+    await expectRejects(createFullBackup({ password }), /A restore is running/);
+    await restore;
+    await expectRejects(createFullBackup({ password }), /A restore is running/);
+    await waitForRestoreJob();
+    expect(getRestoreStatus().status).to.equal("done");
+  });
+
+  it("does not start a restore while a backup is created", async () => {
+    const { deps, calls } = fakeNode([]);
+    let finishBackup = (): void => undefined;
+    const finished = new Promise<void>((resolve) => (finishBackup = resolve));
+    const backup = createFullBackup({
+      password,
+      encryptOptions: fast,
+      deps: {
+        listPackages: async () => {
+          await finished;
+          return [];
+        },
+        getHttpsMappings: async () => []
+      } as unknown as FullBackupDeps
+    });
+    const args = { filePath: backupFile, password, mode: "clone" as const, confirmValidatorsOff: true, deps };
+    await expectRejects(startRestore(args), /A backup is being created/);
+    expect(calls).to.deep.equal([]);
+    expect(getRestoreStatus().status).to.equal("idle");
+
+    finishBackup();
+    await backup;
+    fs.rmSync(params.FULL_BACKUP_DIR, { recursive: true, force: true });
+    await startRestore(args);
+    await waitForRestoreJob();
+    expect(getRestoreStatus().status).to.equal("done");
   });
 
   it("rejects a wrong password before changing anything", async () => {

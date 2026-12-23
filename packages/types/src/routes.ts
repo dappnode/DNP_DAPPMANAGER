@@ -43,7 +43,7 @@ import {
   InstalledPackageData
 } from "./calls.js";
 import { PackageEnvs } from "./compose.js";
-import { PackageBackup, Manifest } from "./manifest.js";
+import { PackageBackup, PackageBackupFailedItem, Manifest } from "./manifest.js";
 import {
   CustomEndpoint,
   GatusEndpoint,
@@ -82,14 +82,22 @@ export interface Routes {
   /**
    * Generates a backup of a package and sends it to the client for download.
    * @returns fileId = "64020f6e8d2d02aa2324dab9cd68a8ccb186e192232814f79f35d4c2fbf2d1cc"
+   * and the items that are missing in the backup
    */
-  backupGet: (kwargs: { dnpName: string; backup: PackageBackup[] }) => Promise<string>;
+  backupGet: (kwargs: {
+    dnpName: string;
+    backup: PackageBackup[];
+  }) => Promise<{ fileId: string; failedItems: PackageBackupFailedItem[] }>;
 
   /**
    * Restores a backup of a package from the dataUri provided by the user
-   * @returns fileId = "64020f6e8d2d02aa2324dab9cd68a8ccb186e192232814f79f35d4c2fbf2d1cc"
+   * @returns the items that could not be restored
    */
-  backupRestore: (kwargs: { dnpName: string; backup: PackageBackup[]; fileId: string }) => Promise<void>;
+  backupRestore: (kwargs: {
+    dnpName: string;
+    backup: PackageBackup[];
+    fileId: string;
+  }) => Promise<{ failedItems: PackageBackupFailedItem[] }>;
 
   /**
    * Returns what a full backup of this DAppNode would contain: every installed

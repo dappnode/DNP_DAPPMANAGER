@@ -25,7 +25,8 @@ import {
   yamlParse,
   parseEnvironment,
   mergeEnvs,
-  stringifyEnvironment
+  stringifyEnvironment,
+  writeFileAtomic
 } from "@dappnode/utils";
 import { params } from "@dappnode/params";
 
@@ -347,7 +348,7 @@ export class ComposeEditor {
   writeTo(composePath: string): void {
     const dirPath = path.parse(composePath).dir;
     if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
-    fs.writeFileSync(composePath, this.dump());
+    writeFileAtomic(composePath, this.dump());
   }
 }
 

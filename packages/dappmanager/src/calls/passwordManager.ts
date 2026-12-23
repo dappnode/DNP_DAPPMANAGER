@@ -58,7 +58,19 @@ export async function changePassword(newPassword: string): Promise<void> {
   if (await isPasswordSecure()) throw Error("The password can only be changed if it's the insecure default");
 
   const image = await getDappmanagerImage();
-  await shell(`${baseCommand} -e PASS='${newPassword}' ${image} sh -c 'echo dappnode:$PASS | chpasswd'`);
+  await setHostPassword(image, newPassword);
+}
+
+/** `newPassword` must not contain the `'` character: changePassword checks it */
+export async function setHostPassword(image: string, newPassword: string): Promise<void> {
+  try {
+    await shell(`${baseCommand} -e PASS='${newPassword}' ${image} sh -c 'printf "%s\\n" "dappnode:$PASS" | chpasswd'`);
+  } catch (e) {
+    // The message of a shell error is the whole command, with the password.
+    // Errors are stored in the user action logs, which users send to support
+    const reason = String(e.stderr || `exit code ${e.code}`).trim();
+    throw Error(`Could not change the host password: ${reason.replaceAll(newPassword, "**********")}`);
+  }
 }
 
 // API calls
