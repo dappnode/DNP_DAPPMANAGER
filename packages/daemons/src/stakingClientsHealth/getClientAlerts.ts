@@ -118,8 +118,10 @@ export function getClientAlerts({
       continue;
     }
 
-    const isRestarting = !isRunning && restartedAt.length >= LOOP_RESTARTS && now - restartedAt[0] >= DOWN_DELAY;
     const isStopped = notRunningSince !== undefined && now - notRunningSince >= DOWN_DELAY;
+    // A client that exits right after each start is seen down one check before its first restart is counted
+    const isRestarting =
+      !isRunning && restartedAt.length >= LOOP_RESTARTS && (isStopped || now - restartedAt[0] >= DOWN_DELAY);
     if (isRestarting)
       alerts.push({
         type: "triggered",

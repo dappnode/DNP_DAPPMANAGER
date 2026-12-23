@@ -105,6 +105,10 @@ describe("daemons > stakingClientsHealth", () => {
       expect(node.run(60, () => geth("running", 60))).to.deep.equal(["66 resolved"]);
     });
 
+    it("Alerts about a restart loop, not a stopped client, if no check finds the container running", () => {
+      expect(new Node(execution).run(60, (i) => geth("restarting", i))).to.deep.equal(["5 restarting: geth"]);
+    });
+
     it("Sends nothing for a single restart by docker or by the user", () => {
       expect(new Node(execution).run(60, (i) => geth("running", i < 10 ? 0 : 1))).to.deep.equal([]);
       expect(new Node(execution).run(60, (i) => geth("running", i < 10 ? 7 : 0))).to.deep.equal([]);
