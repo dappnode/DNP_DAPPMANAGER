@@ -108,6 +108,7 @@ export const cacheDbExcludedKeys: Record<string, string> = {
   "version-data": "describes the running dappmanager",
   "version-data-vpn": "cache",
   "disk-usage-threshold": "alert state",
+  "staking-clients-down-alerted": "alert state",
   "upnp-available": "detected on the running machine",
   "upnp-port-mappings": "detected on the running machine",
   "ports-to-ppen": "detected on the running machine"

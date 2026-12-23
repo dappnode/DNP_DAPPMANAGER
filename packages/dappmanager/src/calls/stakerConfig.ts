@@ -1,4 +1,5 @@
 import { StakerConfigGet, StakerConfigSet, Network } from "@dappnode/types";
+import { flagStakerConfigChange } from "@dappnode/stakers";
 import { execution, consensus, mevBoost, signer } from "../index.js";
 
 /**
@@ -6,6 +7,15 @@ import { execution, consensus, mevBoost, signer } from "../index.js";
  * mev boost, graffiti, fee recipient address and checkpoint sync url
  */
 export async function stakerConfigSet({ stakerConfig }: { stakerConfig: StakerConfigSet }): Promise<void> {
+  const onChangeEnd = flagStakerConfigChange(stakerConfig.network);
+  try {
+    await applyStakerConfig(stakerConfig);
+  } finally {
+    onChangeEnd();
+  }
+}
+
+async function applyStakerConfig(stakerConfig: StakerConfigSet): Promise<void> {
   const {
     network,
     executionDnpName,

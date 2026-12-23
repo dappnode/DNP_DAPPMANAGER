@@ -1,3 +1,4 @@
+export { flagStakerConfigChange, isStakerConfigChanging } from "./configChange.js";
 export { Consensus } from "./consensus.js";
 export { Execution } from "./execution.js";
 export { MevBoost } from "./mevBoost.js";
