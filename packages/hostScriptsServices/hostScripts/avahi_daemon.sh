@@ -57,7 +57,11 @@ function edit_avahi_conf () {
 function edit_hosts () {
   # In order to assign the local IP to the dappnode.local domain, /etc/hosts must contain dappnode in same place as hostname
   echo -e "\e[32mEditing /etc/hosts file\e[0m" >> $LOG_FILE
-  [ -f /etc/hosts ] && sed -i "/$HOSTNAME/s/$/ dappnode/" /etc/hosts || { echo "Error /etc/hosts file does not exist" | tee -a $LOG_FILE && exit 1 ; }
+  # This runs on every start: skip the lines that already have dappnode, and leave only one
+  # of the copies that older versions added to the end of the line each time
+  [ -f /etc/hosts ] && sed -i -E \
+    -e "/$HOSTNAME/{/[[:space:]]dappnode([[:space:]]|\$)/!s/\$/ dappnode/}" \
+    -e "s/( dappnode){2,}\$/ dappnode/" /etc/hosts || { echo "Error /etc/hosts file does not exist" | tee -a $LOG_FILE && exit 1 ; }
 }
 
 # Start and enable on boot avahi-daemon
@@ -74,9 +78,13 @@ function stop_avahi () {
   # To stop avahi daemon is necessary to stop also the socket
   # Warning: Stopping avahi-daemon.service, but it can still be activated by: avahi-daemon.socket
   echo -e "\e[32mStopping avahi-daemon\e[0m" >> $LOG_FILE
-  systemctl disable avahi-daemon.service &>/dev/null && systemctl disable avahi-daemon.socket &>/dev/null && \
-  systemctl stop avahi-daemon.service &>/dev/null && systemctl stop avahi-daemon.socket &>/dev/null || \ 
-  { echo "Stopped avahi-daemon" | tee -a $LOG_FILE && exit 0 ; } # Stop avahi daemon/socket results in error whereas it successfully stop it
+  # Both fail when avahi is not installed: what matters is that nothing is left running
+  systemctl disable avahi-daemon.service avahi-daemon.socket &>/dev/null || true
+  systemctl stop avahi-daemon.service avahi-daemon.socket &>/dev/null || true
+  if systemctl is-active --quiet avahi-daemon.service || systemctl is-active --quiet avahi-daemon.socket; then
+    echo "Error stopping avahi-daemon" | tee -a $LOG_FILE
+    exit 1
+  fi
 }
 
 # Restart avahi-daemon

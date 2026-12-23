@@ -5,7 +5,7 @@
 #   --upgrade: it will
 #       0. Get download urls depending on the OS
 #       1. Update the apt package index, to know the latest docker version
-#       2. Unless docker is already installed through apt and up to date: check if the internet and DNS are active, and install docker by removing legacy docker packages, setting up the repository, and installing docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, and docker-compose-plugin (official docs)
+#       2. Unless docker is already installed through apt and up to date: check if the internet and DNS are active, set up the repository, download docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, and docker-compose-plugin, and only then install them in place of the legacy docker packages
 #       3. Add Docker to unattended upgrades
 #       4. Create an alias for docker-compose if it is not installed
 
@@ -14,6 +14,12 @@ export DEBIAN_FRONTEND=noninteractive
 # Own drop-in file: 50unattended-upgrades is rewritten by the core package and by the distribution
 DOCKER_APT_CONF_FILE="/etc/apt/apt.conf.d/52dappnode-docker"
 DOCKER_COMPONENTS=(docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin)
+# Packages of the distributions that clash with the ones above
+LEGACY_DOCKER_PACKAGES=(docker.io docker-doc docker-compose docker-compose-v2 docker-buildx podman-docker containerd runc)
+DOCKER_LIST_FILE="/etc/apt/sources.list.d/docker.list"
+DOCKER_KEY_FILE="/etc/apt/keyrings/docker.asc"
+# Keep the configuration files of the host instead of asking, which fails without a terminal, and wait for other apt runs to end
+APT_INSTALL_OPTIONS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300)
 LOG_FILE="/usr/src/dappnode/logs/docker_upgrade.log"
 
 # Initialize variables
@@ -41,7 +47,7 @@ function getDockerLatestVersion() {
 function getIsDockerInstalledThroughApt() {
     # Check if docker is installed via apt
     # The docker.list file is created by the docker installation script
-    if [ -f /etc/apt/sources.list.d/docker.list ]; then
+    if [ -f "${DOCKER_LIST_FILE}" ]; then
         isDockerInstalledThroughApt=true
     fi
 }
@@ -229,70 +235,93 @@ function internetAndDnsActive() {
     fi
 }
 
-# Installs docker AND migrate from pkg installation methid to apt
+# Runs a command and logs its output. Returns the status of the command, not the one of tee
+function runLogged() {
+    "$@" 2>&1 | tee -a "${LOG_FILE}"
+    return "${PIPESTATUS[0]}"
+}
+
+function isDockerRunning() {
+    [ -n "$(docker version --format '{{.Server.Version}}' 2>/dev/null)" ]
+}
+
+# Installs docker from its repository, replacing the packages of the distribution if there are any.
+# Nothing installed is touched until all the new packages are resolved and downloaded
 function installDocker() {
-    # Remove legacy docker packages
-    for pkg in docker.io docker-doc docker-compose podman-docker containerd runc; do
-        log "Removing $pkg"
-        apt-get remove -y $pkg 2>&1 | tee -a ${LOG_FILE}
+    local package keyFile previousRepository=""
+    local -a install=(apt-get install "${APT_INSTALL_OPTIONS[@]}" docker-ce "${DOCKER_COMPONENTS[@]}")
+
+    log "Install ca-certificates curl and gnupg"
+    runLogged apt-get install -y ca-certificates curl gnupg ||
+        log "Failed to install ca-certificates curl and gnupg, continuing with what is installed"
+
+    log "Download and install docker gpg key"
+    keyFile=$(mktemp)
+    if ! runLogged curl -fsSL "${DOWNLOAD_GPG_URL}" -o "$keyFile" ||
+        ! runLogged install -D -m 0644 "$keyFile" "${DOCKER_KEY_FILE}"; then
+        rm -f "$keyFile"
+        log "Failed to install docker gpg key. Docker was not changed."
+        exit 1
+    fi
+    rm -f "$keyFile"
+
+    log "Add docker repository"
+    [ -f "${DOCKER_LIST_FILE}" ] && previousRepository=$(cat "${DOCKER_LIST_FILE}")
+    if ! echo "deb [arch=$(dpkg --print-architecture) signed-by=${DOCKER_KEY_FILE}] ${DOWNLOAD_REPO_URL} $(. /etc/os-release && echo "$VERSION_CODENAME") stable" >"${DOCKER_LIST_FILE}"; then
+        restoreDockerRepository "$previousRepository"
+        log "Failed to add docker repository. Docker was not changed."
+        exit 1
+    fi
+
+    log "Update the apt packages again"
+    # Not fatal: it also fails when an unrelated repository does. The download below fails if docker is not available
+    runLogged apt-get update || log "Failed to update the apt packages, continuing with the known ones"
+
+    # A dash at the end tells apt to remove the package, in the same operation that installs the new ones
+    for package in "${LEGACY_DOCKER_PACKAGES[@]}"; do
+        if isPackageInstalled "$package"; then
+            log "$package will be replaced"
+            install+=("${package}-")
+        fi
     done
 
-    # Set up the repository
-    log "Set up the repository"
-    # 1. Update the apt package index and install packages to allow apt to use a repository over HTTPS
-    log "Update the apt packages"
-    apt-get update 2>&1 | tee -a ${LOG_FILE}
-    if [ $? -ne 0 ]; then
-        log "Failed to update"
-        exit 1
-    fi
-    log "Install ca-certificates curl and gnupg"
-    apt-get install -y ca-certificates curl gnupg 2>&1 | tee -a ${LOG_FILE}
-    if [ $? -ne 0 ]; then
-        log "Failed to install ca-certofocates curl and gnupg."
-        exit 1
-    fi
-    # 2. Add Docker's official GPG key
-    log "Add Docker's official GPG key"
-    install -m 0755 -d /etc/apt/keyrings 2>&1 | tee -a ${LOG_FILE}
-    if [ $? -ne 0 ]; then
-        log "Failed to create /etc/apt/keyrings directory."
-        exit 1
-    fi
-    log "Download and install docker gpg key"
-    curl -fsSL "${DOWNLOAD_GPG_URL}" -o /etc/apt/keyrings/docker.asc 2>&1 | tee -a ${LOG_FILE}
-    if [ $? -ne 0 ]; then
-        log "Failed to download and install docker gpg key."
-        exit 1
-    fi
-    log "Change permissions for docker asc key"
-    chmod a+r /etc/apt/keyrings/docker.asc 2>&1 | tee -a ${LOG_FILE}
-    if [ $? -ne 0 ]; then
-        log "Failed to change permissions for docker gpg key."
-        exit 1
-    fi
-    # 3. Use the following command to set up the repository
-    log "Add docker repository"
-    echo \
-        "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] ${DOWNLOAD_REPO_URL} \
-  $(. /etc/os-release && echo "$VERSION_CODENAME") stable" |
-        tee /etc/apt/sources.list.d/docker.list >/dev/null
-    if [ $? -ne 0 ]; then
-        log "Failed to add docker repository."
+    log "Download docker"
+    if ! runLogged "${install[@]}" --download-only; then
+        restoreDockerRepository "$previousRepository"
+        log "Docker cannot be downloaded or installed, apt says why above. Docker was not changed."
         exit 1
     fi
 
-    # 1. Update the apt package index:
-    log "Update the apt packages again"
-    apt-get update 2>&1 | tee -a ${LOG_FILE}
-    if [ $? -ne 0 ]; then
-        log "Failed to update"
+    log "Install docker"
+    if ! runLogged "${install[@]}"; then
+        if isDockerRunning; then
+            log "Failed to install docker. Docker still runs, try again."
+        else
+            log "Failed to install docker and it does not run. To repair it run: dpkg --configure -a && apt-get --fix-broken install && bash $0 --upgrade"
+        fi
         exit 1
     fi
-    # IMPORTANT: This step MUST be skipped so unattended-upgrades will upgrade docker later on
-    # MORE IMPORTANT: legacy docker-compose has as a dependency the older docker version
-    # 2. Install Docker Engine, containerd, and Docker Compose.
-    installDockerPackages docker-ce "${DOCKER_COMPONENTS[@]}"
+
+    # The docker.socket of docker.io on Ubuntu outlives its package and does not work anymore, so docker cannot start
+    if ! isDockerRunning; then
+        log "Docker does not run, restart it with its socket"
+        runLogged systemctl reset-failed docker.service docker.socket
+        runLogged systemctl restart docker.socket docker.service
+    fi
+    if ! isDockerRunning; then
+        log "Docker was installed but it does not run. To see why run: journalctl -u docker"
+        exit 1
+    fi
+}
+
+# A repository that does not work would break every apt command of the host
+#   $1: previous content of the file, empty if there was none
+function restoreDockerRepository() {
+    if [ -n "$1" ]; then
+        echo "$1" >"${DOCKER_LIST_FILE}"
+    else
+        rm -f "${DOCKER_LIST_FILE}"
+    fi
 }
 
 function installDockerPackages() {

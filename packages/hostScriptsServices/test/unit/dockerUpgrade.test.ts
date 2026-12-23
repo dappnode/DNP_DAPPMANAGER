@@ -370,4 +370,126 @@ upgradeDocker`);
         expect(fs.existsSync(dropIn)).to.equal(true);
       });
   });
+
+  describe("installDocker", () => {
+    const newPackages = "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin";
+    const previousRepository = "deb https://download.docker.com/linux/ubuntu focal stable\n";
+    let listFile: string;
+    let keyFile: string;
+
+    /** Runs the installation and returns the apt-get commands it used, without their options */
+    function install(): { status: number | null; stdout: string; apt: string[] } {
+      const aptLog = path.join(dir, "apt.log");
+      const result = runWithFunctions(
+        `DOCKER_LIST_FILE="${listFile}"\nDOCKER_KEY_FILE="${keyFile}"\ngetDowloadUrls\ninstallDocker\necho DONE`,
+        { APT_LOG: aptLog, TMPDIR: dir }
+      );
+      const calls = fs.existsSync(aptLog) ? fs.readFileSync(aptLog, "utf8").trim().split("\n") : [];
+      return { ...result, apt: calls.map((call) => call.replace(/ -y| -o \S+/g, "")) };
+    }
+
+    /** apt-get that logs its arguments and fails when they match a pattern */
+    function stubAptGet(failing = "nothing"): void {
+      stub("apt-get", `echo "$*" >>"$APT_LOG"\n[[ "$*" != ${failing} ]] || exit 100`);
+    }
+
+    beforeEach(() => {
+      listFile = path.join(dir, "docker.list");
+      keyFile = path.join(dir, "keyrings", "docker.asc");
+      for (const tool of ["mktemp", "install"]) fs.symlinkSync(which(tool) as string, path.join(binDir, tool));
+      stub("dpkg", "echo amd64");
+      stub("curl", 'echo key >"${!#}"');
+      stubInstalledPackages("docker.io", "containerd", "runc");
+      stubAptGet();
+    });
+
+    it("downloads everything first, then replaces the legacy packages in one operation", () => {
+      const { status, stdout, apt } = install();
+      expect(status).to.equal(0);
+      expect(stdout).to.contain("DONE");
+      expect(apt).to.deep.equal([
+        "install ca-certificates curl gnupg",
+        "update",
+        `install ${newPackages} docker.io- containerd- runc- --download-only`,
+        `install ${newPackages} docker.io- containerd- runc-`
+      ]);
+      expect(fs.readFileSync(keyFile, "utf8")).to.equal("key\n");
+      expect(fs.readFileSync(listFile, "utf8")).to.match(
+        /^deb \[arch=amd64 signed-by=\S+docker\.asc\] https:\/\/download\.docker\.com\/linux\/ubuntu \S* ?stable\n$/
+      );
+    });
+
+    it("removes nothing on a host that already uses the repository of docker", () => {
+      stubInstalledPackages(...newPackages.split(" "));
+      const { status, apt } = install();
+      expect(status).to.equal(0);
+      expect(apt[3]).to.equal(`install ${newPackages}`);
+    });
+
+    it("continues when the package index or the tools cannot be updated", () => {
+      stubAptGet('@(update|*"ca-certificates"*)');
+      const { status, apt } = install();
+      expect(status).to.equal(0);
+      expect(apt).to.have.length(4);
+    });
+
+    for (const previous of [undefined, previousRepository]) {
+      const title = previous ? "puts back the previous repository" : "removes the new repository";
+
+      it(`installs nothing and ${title} when docker cannot be downloaded`, () => {
+        if (previous) fs.writeFileSync(listFile, previous);
+        stubAptGet("*--download-only*");
+        const { status, stdout, apt } = install();
+        expect(status).to.equal(1);
+        expect(stdout).to.contain("Docker was not changed").and.not.contain("DONE");
+        expect(apt[apt.length - 1]).to.contain("--download-only");
+        expect(fs.existsSync(listFile) ? fs.readFileSync(listFile, "utf8") : undefined).to.equal(previous);
+      });
+    }
+
+    it("changes nothing when the key cannot be downloaded", () => {
+      fs.mkdirSync(path.dirname(keyFile));
+      fs.writeFileSync(keyFile, "old key");
+      stub("curl", "exit 22");
+      const { status, stdout, apt } = install();
+      expect(status).to.equal(1);
+      expect(stdout).to.contain("Docker was not changed");
+      expect(apt).to.deep.equal(["install ca-certificates curl gnupg"]);
+      expect(fs.readFileSync(keyFile, "utf8")).to.equal("old key");
+      expect(fs.existsSync(listFile)).to.equal(false);
+    });
+
+    it("fails and says whether docker still runs when the installation fails", () => {
+      stubAptGet('*"runc-"');
+      const running = install();
+      expect(running.status).to.equal(1);
+      expect(running.stdout).to.contain("Docker still runs");
+      stub("docker", "exit 1");
+      const stopped = install();
+      expect(stopped.status).to.equal(1);
+      expect(stopped.stdout).to.contain("it does not run").and.contain("dpkg --configure -a");
+    });
+
+    it("does not touch the services when docker runs", () => {
+      stub("systemctl", "echo SYSTEMCTL");
+      expect(install().stdout).to.not.contain("SYSTEMCTL");
+    });
+
+    it("restarts docker with its socket when it did not start", () => {
+      const restarted = path.join(dir, "restarted");
+      stub("systemctl", `if [ "$*" = "restart docker.socket docker.service" ]; then echo >"${restarted}"; fi`);
+      stub("docker", `[ -f "${restarted}" ] && echo 29.9.3`);
+      const { status, stdout } = install();
+      expect(status).to.equal(0);
+      expect(stdout).to.contain("DONE");
+    });
+
+    it("fails when docker is installed but does not run", () => {
+      stub("docker", "exit 1");
+      stub("systemctl", "exit 1");
+      const { status, stdout } = install();
+      expect(status).to.equal(1);
+      expect(stdout).to.contain("Docker was installed but it does not run").and.not.contain("DONE");
+    });
+  });
 });
