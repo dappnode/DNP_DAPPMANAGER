@@ -1,6 +1,6 @@
 import "mocha";
 import { expect } from "chai";
-import { withComposeLock } from "../../src/composeLock.js";
+import { ComposeBusyError, withComposeLock } from "../../src/composeLock.js";
 
 const composePath = "/dnp_repo/geth.dnp.dappnode.eth/docker-compose.yml";
 
@@ -75,6 +75,8 @@ describe("withComposeLock", () => {
 
     // Still taken by the first operation
     expect(await getError(withComposeLock(composePath, run, { waitIfBusy: false }))).to.include("is in progress");
+    const busyError = await withComposeLock(composePath, run, { waitIfBusy: false }).catch((e) => e);
+    expect(busyError).to.be.instanceOf(ComposeBusyError);
     expect(hasRun).to.equal(false);
 
     pending.finish();
