@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import { urlJoin } from "utils/url";
 
 describe("api > urls", () => {
