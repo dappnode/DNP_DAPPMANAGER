@@ -6,6 +6,8 @@ import { PackageContainer } from "@dappnode/types";
 
 /**
  * Recreate docker containers if legacy dns is still set in runtime.
+ * The dns is removed from the compose files by the docker network configs daemon,
+ * so a package may need one more dappmanager restart to be recreated without it.
  * Skip for dappmanager container to avoid dangerous restart loops
  */
 export async function recreateContainersIfLegacyDns(): Promise<void> {
@@ -13,6 +15,8 @@ export async function recreateContainersIfLegacyDns(): Promise<void> {
 
   await Promise.all(
     pkgs.map(async (pkg) => {
+      if (pkg.dnpName === params.dappmanagerDnpName) return;
+
       const hasLegacyDns = await pkgHasLegacyDns(pkg.containers);
 
       if (hasLegacyDns) {

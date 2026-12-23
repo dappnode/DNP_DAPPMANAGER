@@ -1,5 +1,4 @@
 import { migrateUserActionLogs } from "./migrateUserActionLogs.js";
-import { removeDnsAndAddAlias } from "./removeDnsAndAddAlias.js";
 import { pruneUserActionLogs } from "./pruneUserActionLogs.js";
 import { recreateContainersIfLegacyDns } from "./recreateContainersIfLegacyDns.js";
 import { ensureCoreComposesHardcodedIpsRange } from "./ensureCoreComposesHardcodedIpsRange.js";
@@ -48,11 +47,6 @@ export async function executeMigrations(): Promise<void> {
       fn: recreateContainersIfLegacyDns,
       migration: "remove legacy dns from running containers",
       coreVersion: "0.2.85"
-    },
-    {
-      fn: removeDnsAndAddAlias,
-      migration: "add docker alias to running containers",
-      coreVersion: "0.2.80"
     },
     {
       fn: determineIsDappnodeAws,

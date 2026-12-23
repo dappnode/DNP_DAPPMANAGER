@@ -24,3 +24,4 @@ export { open, close, list };
 
 export { getExternalUpnpIp } from "./getExternalUpnpIp.js";
 export { isUpnpAvailable } from "./isUpnpAvailable.js";
+export { UPnPErrors } from "./upnpError.js";

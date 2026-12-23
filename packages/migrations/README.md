@@ -17,11 +17,9 @@ Brain 0.2.1 and later (Hoodi) contain the import hook; earlier versions ignore `
 ## Testing
 
 - Unit tests: `yarn test`
-- Integration tests: `yarn test:int`
 
 ## Todo
 
-- [ ] Complete the integration tests for the migrations package.
 - [ ] Remove legacy migrations
 - [ ] Try to remove the `Dockerode` dependency, it should be located only in `docker` modules.
 
