@@ -455,6 +455,75 @@ describe("applyUserSettings", () => {
     expect(composeReturn).to.deep.equal(polkadotCurrentCompose);
   });
 
+  describe("Default labels", () => {
+    const serviceName = "execution";
+    const networkName = "mainnet_network";
+    const getReleaseCompose = (): Compose => ({
+      version: "3.5",
+      services: {
+        [serviceName]: {
+          ...mockComposeService,
+          environment: { EXTRA_OPTS: "", P2P_PORT: "30303" },
+          ports: ["30303:30303/tcp", "30303:30303/udp", "8545"],
+          volumes: ["data:/data", "/etc/hostname:/host:ro"],
+          networks: { dncore_network: { aliases: ["execution.dappnode"] } }
+        }
+      },
+      volumes: { data: {} },
+      networks: { dncore_network: { external: true } }
+    });
+    const userSettings: UserSettings = {
+      environment: { [serviceName]: { EXTRA_OPTS: "--user-flag" } },
+      portMappings: { [serviceName]: { "30303/TCP": "31303" } }
+    };
+    // Settings applied to the installed package, on top of the ones of the install
+    const networkSettings: UserSettings = {
+      networks: {
+        rootNetworks: { [networkName]: { external: true } },
+        serviceNetworks: { [serviceName]: { [networkName]: { aliases: ["execution.mainnet.staker.dappnode"] } } }
+      }
+    };
+    const defaultLabels = {
+      "dappnode.dnp.default.environment": '["EXTRA_OPTS","P2P_PORT=30303"]',
+      "dappnode.dnp.default.ports": '["30303:30303/tcp","30303:30303/udp","8545"]',
+      "dappnode.dnp.default.volumes": '["data:/data","/etc/hostname:/host:ro"]'
+    };
+    const applyToRelease = (): Compose =>
+      applyUserSettings(getReleaseCompose(), userSettings, { dnpName: mockDnpName });
+
+    it("Should return the same compose if the same settings are applied twice", () => {
+      const settings: UserSettings = { ...userSettings, ...networkSettings };
+      const once = applyUserSettings(getReleaseCompose(), settings, { dnpName: mockDnpName });
+      const twice = applyUserSettings(once, settings, { dnpName: mockDnpName });
+
+      expect(twice).to.deep.equal(once);
+      expect(once.services[serviceName].environment).to.deep.equal({ EXTRA_OPTS: "--user-flag", P2P_PORT: "30303" });
+    });
+
+    it("Should keep the defaults of the package when settings are applied to an installed compose", () => {
+      const installed = applyToRelease();
+      expect(installed.services[serviceName].labels).to.deep.equal(defaultLabels);
+
+      const next = applyUserSettings(installed, networkSettings, { dnpName: mockDnpName });
+      expect(next.services[serviceName].labels).to.deep.equal(defaultLabels);
+    });
+
+    it("Should write the defaults of the new release in an update", () => {
+      const newRelease = getReleaseCompose();
+      newRelease.services[serviceName].environment = { EXTRA_OPTS: "--new-default", P2P_PORT: "30303" };
+
+      const updated = applyUserSettings(newRelease, parseUserSettings(applyToRelease()), { dnpName: mockDnpName });
+      expect(updated.services[serviceName].environment).to.deep.equal({
+        EXTRA_OPTS: "--user-flag",
+        P2P_PORT: "30303"
+      });
+      expect(updated.services[serviceName].labels).to.deep.equal({
+        ...defaultLabels,
+        "dappnode.dnp.default.environment": '["EXTRA_OPTS=--new-default","P2P_PORT=30303"]'
+      });
+    });
+  });
+
   it("Should apply allNamedVolumeMountpoint setting, and persist an update", () => {
     const mountpoint = "/dev1/data";
 
