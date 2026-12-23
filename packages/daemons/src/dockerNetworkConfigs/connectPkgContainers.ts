@@ -1,8 +1,9 @@
 import { logs } from "@dappnode/logger";
 import Dockerode from "dockerode";
-import { isEmpty } from "lodash-es";
+import { isEmpty, uniq } from "lodash-es";
 import { InstalledPackageDataApiReturn } from "@dappnode/types";
 import { params } from "@dappnode/params";
+import { ComposeFileEditor } from "@dappnode/dockercompose";
 import { disconnectConflictingContainerIfAny, docker, dockerComposeUp, findContainerByIP } from "@dappnode/dockerapi";
 import { getDockerComposePath, removeCidrSuffix, getPrivateNetworkAliases } from "@dappnode/utils";
 
@@ -18,16 +19,21 @@ export async function connectPkgContainers({
   bindIp: string;
 }): Promise<void> {
   const network = docker.getNetwork(networkName);
+  const composeServices = new ComposeFileEditor(pkg.dnpName, pkg.isCore).services();
   for (const container of pkg.containers) {
-    const { containerName } = container;
-    const aliases = getPrivateNetworkAliases(
+    const { containerName, serviceName } = container;
+    const defaultAliases = getPrivateNetworkAliases(
       {
-        serviceName: container.serviceName,
+        serviceName,
         dnpName: pkg.dnpName,
         isMainOrMonoservice: container.isMain || pkg.containers.length === 1
       },
       networkName
     );
+    // The compose file may have more aliases, i.e. the ones of the stakers. Docker compose
+    // also adds the service name, which is not in the compose file
+    const composeAliases = composeServices[serviceName]?.getNetworks()[networkName]?.aliases ?? [];
+    const aliases = uniq([serviceName, ...defaultAliases, ...composeAliases]);
 
     // Special handling for bind and dappmanager containers
     const isBindContainer = containerName === params.bindContainerName;
