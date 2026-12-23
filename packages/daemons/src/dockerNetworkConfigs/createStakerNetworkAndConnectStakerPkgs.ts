@@ -1,4 +1,4 @@
-import { docker } from "@dappnode/dockerapi";
+import { ComposeBusyError, docker } from "@dappnode/dockerapi";
 import { params } from "@dappnode/params";
 import { logs } from "@dappnode/logger";
 import { Execution, Consensus, Signer, MevBoost } from "@dappnode/stakers";
@@ -22,7 +22,11 @@ export async function createStakerNetworkAndConnectStakerPkgs(
       mevBoost.persistMevBoostIfInstalledAndRunning(network)
     ]);
 
-    const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+    const reasons = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+    // A package in the middle of another operation is left for the next run
+    for (const reason of reasons)
+      if (reason instanceof ComposeBusyError) logs.info(`Skipping staker package of ${network}: ${reason.message}`);
+    const errors = reasons.filter((reason) => !(reason instanceof ComposeBusyError));
     if (errors.length > 0) logs.error(`Errors while connecting staker packages to the network ${network}`, errors);
   }
 }

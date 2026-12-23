@@ -5,6 +5,9 @@ import { logs } from "@dappnode/logger";
  */
 const defaultMaxWaitMs = 15 * 60 * 1000;
 
+/** Thrown instead of waiting, when the caller asked not to wait */
+export class ComposeBusyError extends Error {}
+
 /** In-process lock: operation in progress by composePath */
 const composeLocks = new Map<string, Promise<unknown>>();
 
@@ -29,7 +32,7 @@ export async function withComposeLock<T>(
   // Another waiter may take the lock first when it's released, so check it again after each wait.
   // There must be no `await` between the last check and taking the lock
   while (operationInProgress) {
-    if (!waitIfBusy) throw Error(`Another operation is in progress for ${composePath}`);
+    if (!waitIfBusy) throw new ComposeBusyError(`Another operation is in progress for ${composePath}`);
     if (!(await settlesBefore(operationInProgress, deadline)))
       throw Error(
         `Another operation is still in progress for ${composePath} after waiting ${Math.round(maxWaitMs / 1000)} seconds. Try again later`
