@@ -9,6 +9,7 @@ import { InstalledPackageDataApiReturn } from "@dappnode/types";
 import { httpsPortal } from "@dappnode/httpsportal";
 import { runAtMostEvery } from "@dappnode/utils";
 import { createStakerNetworkAndConnectStakerPkgs } from "./createStakerNetworkAndConnectStakerPkgs.js";
+import { notifyInterruptedBackups } from "./notifyInterruptedBackups.js";
 import { resumePendingStarts } from "./resumePendingStarts.js";
 import { Consensus, Execution, MevBoost, Signer } from "@dappnode/stakers";
 
@@ -147,6 +148,7 @@ export function startDockerNetworkConfigsDaemon(
       await ensureDockerNetworkConfigs(execution, consensus, signer, mevBoost);
       // After the networks: a container can't start without them
       await resumePendingStarts(execution, consensus);
+      await notifyInterruptedBackups();
     },
     1000 * 60 * 30, // every 30 min
     signal

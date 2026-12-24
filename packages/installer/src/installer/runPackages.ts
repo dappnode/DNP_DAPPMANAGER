@@ -1,5 +1,8 @@
 import path from "path";
+import { isEmpty } from "lodash-es";
+import * as db from "@dappnode/db";
 import { params } from "@dappnode/params";
+import { getServicesToStart, readServicesToInstall, removePendingInstall, setPendingInstall } from "./pendingStarts.js";
 import { restartDappmanagerPatch } from "./restartPatch.js";
 import { Log } from "@dappnode/logger";
 import { InstallPackageData } from "@dappnode/types";
@@ -28,6 +31,17 @@ export async function runPackages(
   log: Log,
   { installStopped = [] }: { installStopped?: string[] } = {}
 ): Promise<void> {
+  // All of them, to also finish the packages that follow if the dappmanager restarts.
+  // A package must not be started without its fileUploads, so it's recorded once it has them
+  const readAndRecord = async (pkg: InstallPackageData): Promise<void> => {
+    await readServicesToInstall(pkg);
+    if (!installStopped.includes(pkg.dnpName) && isEmpty(pkg.fileUploads)) setPendingInstall(pkg);
+  };
+  for (const pkg of packagesData) {
+    if (installStopped.includes(pkg.dnpName)) db.forgetServicesToStart(pkg.dnpName);
+    await withComposeLock(pkg.composePath, () => readAndRecord(pkg));
+  }
+
   for (const pkg of packagesData) {
     // patch to prevent installer from crashing
     if (pkg.dnpName == params.dappmanagerDnpName) {
@@ -49,8 +63,10 @@ export async function runPackages(
     // - Allow copying files without duplicating logic
     // - Allow conditionally starting containers latter if were previously running
     log(pkg.dnpName, "Preparing package...");
-    await withComposeLock(pkg.composePath, () =>
-      dockerComposeUp(pkg.composePath, {
+    await withComposeLock(pkg.composePath, async () => {
+      // It may have been stopped or started while the packages before it were installed
+      await readAndRecord(pkg);
+      await dockerComposeUp(pkg.composePath, {
         // To clean-up changing multi-service packages, remove orphans
         // but NOT for core packages, which always have orphans
         removeOrphans: !pkg.isCore,
@@ -58,8 +74,8 @@ export async function runPackages(
         // compose must start with: `noStart: false`
         noStart: !packageToInstallHasPid(pkg) ? true : false,
         timeout: pkg.dockerTimeout
-      })
-    );
+      });
+    });
 
     // Copy fileUploads if any to the container before up-ing
     if (pkg.fileUploads) {
@@ -80,6 +96,7 @@ export async function runPackages(
             toPath
           });
         }
+      if (!installStopped.includes(pkg.dnpName)) setPendingInstall(pkg);
     }
 
     if (installStopped.includes(pkg.dnpName)) {
@@ -88,6 +105,7 @@ export async function runPackages(
       log(pkg.dnpName, "Package installed, not started");
     } else {
       await startPackage(pkg, log);
+      removePendingInstall(pkg.dnpName);
     }
 
     // Expose default HTTPs ports if required and connected to public network
@@ -122,7 +140,7 @@ async function startPackage(pkg: InstallPackageData, log: Log): Promise<void> {
   await dockerComposeUpPackage({
     composeArgs: { dnpName: pkg.dnpName, composePath: pkg.composePath },
     upAll: false,
-    containersStatus: pkg.containersStatus
+    containersStatus: () => getServicesToStart(pkg)
   });
   log(pkg.dnpName, "Package started");
 }

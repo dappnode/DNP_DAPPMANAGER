@@ -6,9 +6,12 @@ import * as db from "@dappnode/db";
 import { docker } from "@dappnode/dockerapi";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
 import { DappnodeInstaller } from "@dappnode/installer";
+import { ethicalMetricsDnpName } from "@dappnode/ethicalmetrics";
+import { setOptimismConfig } from "@dappnode/optimism";
 import { params } from "@dappnode/params";
 import { MevBoost } from "@dappnode/stakers";
-import { MevBoostHoodi, Network } from "@dappnode/types";
+import { MevBoostHoodi, Network, optimismNode } from "@dappnode/types";
+import { disableEthicalMetrics } from "../../../src/calls/disableEthicalMetrics.js";
 import { packageStartStop } from "../../../src/calls/packageStartStop.js";
 import { dappnodeTools } from "../../../src/mcp/tools.js";
 import { disconnectDocker } from "../../../../dockerApi/test/disconnectDocker.js";
@@ -26,8 +29,7 @@ describe("Packages that the dappmanager has to start again, and that are stopped
   let testDir: string;
   let onStop: () => void;
 
-  const record = (dnpName: string): void =>
-    db.pendingStarts.set(dnpName, { services: [dnpName], reason: "switch", newClient: "other.dnp.dappnode.eth" });
+  const record = (dnpName: string): void => db.pendingStarts.set(dnpName, { services: [dnpName], reason: "install" });
 
   function mockPackage(dnpName: string, state: string): void {
     const containerName = `DAppNodePackage-${dnpName}`;
@@ -68,6 +70,7 @@ services:
     reconnectDocker = disconnectDocker();
     docker.getContainer = (() => ({ stop: async () => onStop() })) as unknown as typeof docker.getContainer;
     onStop = () => undefined;
+    // No request to the server of ethical metrics
     globalThis.fetch = async () => {
       throw Error("fetch failed");
     };
@@ -87,19 +90,36 @@ services:
   const geth = "geth.dnp.dappnode.eth";
   const mevBoost = MevBoostHoodi.Mevboost;
 
-  it("Keeps a staking package stopped after deselecting it", async () => {
-    mockPackage(mevBoost, "exited");
-    record(mevBoost);
-    await new MevBoost(installer).setNewMevBoost(Network.Hoodi, null, []);
-    expect(db.pendingStarts.get(mevBoost)).to.equal(undefined);
-  });
+  const deselects: Record<string, { dnpName: string; deselect: () => Promise<unknown> }> = {
+    "a staking package": {
+      dnpName: mevBoost,
+      deselect: () => new MevBoost(installer).setNewMevBoost(Network.Hoodi, null, [])
+    },
+    "an optimism package": {
+      dnpName: optimismNode,
+      deselect: () => setOptimismConfig(installer, { archive: false })
+    },
+    "ethical metrics": { dnpName: ethicalMetricsDnpName, deselect: () => disableEthicalMetrics() }
+  };
+  for (const [name, { dnpName, deselect }] of Object.entries(deselects))
+    it(`Keeps ${name} stopped after deselecting it`, async () => {
+      mockPackage(dnpName, "exited");
+      record(dnpName);
+      await deselect();
+      expect(db.pendingStarts.get(dnpName)).to.equal(undefined);
+    });
 
   const stops: Record<string, { dnpName: string; stop: () => Promise<unknown> }> = {
     "the user": { dnpName: geth, stop: () => packageStartStop({ dnpName: geth }) },
     "the MCP tool": {
       dnpName: geth,
       stop: () => dappnodeTools["dappnode_stop_package"].execute({ dnpName: geth })
-    }
+    },
+    "a change of the optimism configuration": {
+      dnpName: optimismNode,
+      stop: () => setOptimismConfig(installer, { archive: false })
+    },
+    "disabling ethical metrics": { dnpName: ethicalMetricsDnpName, stop: () => disableEthicalMetrics() }
   };
   for (const [name, { dnpName, stop }] of Object.entries(stops))
     it(`Keeps a package stopped if another operation reads that it runs while ${name} stops it`, async () => {

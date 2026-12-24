@@ -132,7 +132,10 @@ protected async getAll({
         await this.unsetStakerPkgConfig({ pkg: currentPkg, network, fullnodeAliases });
         db.forgetServicesToStart(currentPkg.dnpName);
       }
-      if (newStakerDnpName) await this.setNewStakerPkgConfig(newStakerDnpName, userSettings);
+      if (newStakerDnpName)
+        await this.setNewStakerPkgConfig(newStakerDnpName, userSettings, {
+          isSelected: newStakerDnpName === prevClient
+        });
     }
   }
 
@@ -213,6 +216,22 @@ protected async getAll({
     return false;
   }
 
+  /** Whether it has the names of the selected client of a network, but the change that was selecting it did not end */
+  protected async isClientUnselected(
+    dnpName: string,
+    compatibleClients: Record<Network, { dnpName: string }[]>,
+    getSelectedClient: (network: Network) => string | null | undefined
+  ): Promise<boolean> {
+    const networks = Object.values(Network).filter((network) =>
+      compatibleClients[network].some((client) => client.dnpName === dnpName)
+    );
+    if (networks.length === 0 || networks.some((network) => getSelectedClient(network) === dnpName)) return false;
+    // An interrupted install may have only written its compose file
+    const containers = (await listPackageNoThrow({ dnpName }))?.containers ?? [];
+    for (const network of networks) if (await this.hasStakerNames(network, { dnpName, containers })) return true;
+    return false;
+  }
+
   /** Leaves a client stopped, and without the names of the selected one. Throws if it still runs */
   private async stopClient({
     dnpName,
@@ -272,10 +291,15 @@ protected async getAll({
     }
   }
 
-  private async setNewStakerPkgConfig(dnpName: string, userSettings: UserSettings): Promise<void> {
+  private async setNewStakerPkgConfig(
+    dnpName: string,
+    userSettings: UserSettings,
+    { isSelected = false }: { isSelected?: boolean } = {}
+  ): Promise<void> {
     await this.setStakerPkgConfig({
       dnpName,
       isInstalled: Boolean(await listPackageNoThrow({ dnpName })),
+      isSelected,
       userSettings,
       waitIfBusy: true
     });
@@ -326,7 +350,7 @@ protected async getAll({
     fullnodeAliases: string[];
   }): Promise<void> {
     const pendingStart = selectedClient && db.pendingStarts.getInterrupted()[selectedClient];
-    if (!pendingStart || isStakerConfigChanging(network)) return;
+    if (!pendingStart || !pendingStart.newClient || isStakerConfigChanging(network)) return;
 
     const onChangeEnd = flagStakerConfigChange(network);
     try {
@@ -397,16 +421,18 @@ protected async getAll({
   protected async setStakerPkgConfig({
     dnpName,
     isInstalled,
+    isSelected = false,
     userSettings,
     waitIfBusy = false
   }: {
     dnpName: string;
     isInstalled: boolean;
+    isSelected?: boolean;
     userSettings: UserSettings;
     waitIfBusy?: boolean;
   }): Promise<void> {
     if (isInstalled) {
-      await this.setInstalledStakerPkgConfig({ dnpName, userSettings, waitIfBusy });
+      await this.setInstalledStakerPkgConfig({ dnpName, isSelected, userSettings, waitIfBusy });
     } else {
       await packageInstall(this.dappnodeInstaller, {
         name: dnpName,
@@ -417,22 +443,26 @@ protected async getAll({
 
   private async setInstalledStakerPkgConfig({
     dnpName,
+    isSelected,
     userSettings,
     waitIfBusy
   }: {
     dnpName: string;
+    isSelected: boolean;
     userSettings: UserSettings;
     waitIfBusy: boolean;
   }): Promise<void> {
-    if (userSettings) {
+    const editCompose = (): void => {
       const composeEditor = new ComposeFileEditor(dnpName, false);
 
       composeEditor.applyUserSettings(userSettings, { dnpName });
       // it must be called write after applying user settings otherwise the new settings will be lost and therefore the compose up will not have effect
       composeEditor.write();
-    }
+    };
 
-    // start all containers
+    // Start all containers. If it fails, the selected client goes on as it was. For a new one see `switchClient`
+    if (isSelected) return await db.changeCompose({ dnpName, editCompose, upAll: true });
+    editCompose();
     await dockerComposeUpPackage({
       composeArgs: { dnpName },
       upAll: true,

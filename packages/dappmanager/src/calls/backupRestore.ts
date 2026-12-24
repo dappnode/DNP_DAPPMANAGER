@@ -9,6 +9,7 @@ import { shell } from "@dappnode/utils";
 import { validateBackupArray } from "../utils/index.js";
 import { PackageBackup, PackageBackupFailedItem } from "@dappnode/types";
 import { OPTIONAL_SIDE_FILE } from "../fullBackup/create.js";
+import { isValidatorPackage } from "../fullBackup/coverage.js";
 import { canStopForBackup, RestartPackage, stopPackageForBackup } from "../fullBackup/packageStop.js";
 
 const tempTransferDir = params.TEMP_TRANSFER_DIR;
@@ -46,6 +47,12 @@ export async function backupRestore({
   if (!fs.existsSync(filePath)) throw Error(`No file found at path: ${filePath}`);
   await shell(`mv ${filePath} ${backupDirCompressed}`);
 
+  // If the dappmanager restarts meanwhile the package is not started: its data may be restored only in part
+  const onRestoreEnd = db.backupsInProgress.add({
+    type: "restore",
+    dnpNames: [dnpName],
+    isValidator: isValidatorPackage({ dnpName, backup })
+  });
   try {
     /**
      * The backup is a gzip tar with one top level entry per item
@@ -107,5 +114,7 @@ export async function backupRestore({
     // In case of error delete the intermediate file of this restore to keep the disk space clean
     await shell(`rm -rf ${backupDirCompressed}`);
     throw e;
+  } finally {
+    onRestoreEnd();
   }
 }

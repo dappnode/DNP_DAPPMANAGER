@@ -5,6 +5,7 @@ import { InstallPackageDataPaths } from "@dappnode/types";
 import { logs } from "@dappnode/logger";
 import { isNotFoundError } from "@dappnode/utils";
 import { dockerComposeRm, dockerComposeUpPackage } from "@dappnode/dockerapi";
+import { getServicesToStart, removePendingInstall, setPendingInstallInterrupted } from "./pendingStarts.js";
 import { restartDappmanagerPatch } from "./restartPatch.js";
 
 /**
@@ -14,6 +15,9 @@ import { restartDappmanagerPatch } from "./restartPatch.js";
  * @param log
  */
 export async function rollbackPackages(packagesData: InstallPackageDataPaths[], log: Log): Promise<void> {
+  // A package that was not installed before is removed below, it must not be started later
+  for (const pkg of packagesData) if (!pkg.isUpdate) removePendingInstall(pkg.dnpName);
+
   // Restore all backup composes. Do it first to make sure the next version compose is not
   // used unintentionally if the installed package is restored
   for (const pkg of packagesData)
@@ -57,9 +61,10 @@ export async function rollbackPackages(packagesData: InstallPackageDataPaths[], 
           await dockerComposeUpPackage({
             composeArgs: { dnpName: pkg.dnpName },
             upAll: false,
-            containersStatus: pkg.containersStatus,
+            containersStatus: () => getServicesToStart(pkg),
             dockerComposeUpOptions: { timeout: pkg.dockerTimeout }
           });
+          removePendingInstall(pkg.dnpName);
         }
       } else {
         // Remove new containers that were NOT installed before this install call
@@ -69,5 +74,6 @@ export async function rollbackPackages(packagesData: InstallPackageDataPaths[], 
       log(pkg.dnpName, "Aborted and rolled back...");
     } catch (e) {
       logs.error(`Rollback error rolling starting ${pkg.dnpName}`, e);
+      setPendingInstallInterrupted(pkg.dnpName);
     }
 }

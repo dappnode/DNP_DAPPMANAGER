@@ -23,6 +23,12 @@ dnpName="$(basename "$(dirname "$1")")"
 composePath="$1"
 shift
 echo "$dnpName $*" >> "${dir}/commands"
+# What a dappmanager restart leaves if it happens right before or right after a command
+snapshot() {
+  to="${dir}/snapshots/$(ls "${dir}/snapshots" | wc -l)"
+  mkdir "$to" && cp -r "${dir}/states" "${dir}/created" "${dir}/repo" "$to" && cp "${params.DB_MAIN_PATH}" "$to/maindb.json"
+}
+if [ -d "${dir}/snapshots" ]; then snapshot; trap snapshot EXIT; fi
 noStart=""; force=""; services=""
 subcommand="$1"
 shift
@@ -183,6 +189,43 @@ export class FakeNode {
     const compose = new ComposeEditor(ComposeEditor.readFrom(ComposeEditor.getComposePath(dnpName, false)));
     const networks = compose.services()[serviceName].getNetworks();
     return Object.fromEntries(Object.entries(networks).map(([name, { aliases }]) => [name, aliases]));
+  }
+
+  /**
+   * Runs a change, and returns the number of moments at which `restartAt` can interrupt it. The last
+   * one is after its end
+   */
+  async recordRestarts(change: () => Promise<void>): Promise<number> {
+    const snapshotsDir = path.join(this.dir, "snapshots");
+    fs.mkdirSync(snapshotsDir);
+    // An error is one of the ways a change can end
+    await change().catch(() => undefined);
+    const count = fs.readdirSync(snapshotsDir).length;
+    const lastDir = path.join(snapshotsDir, String(count));
+    for (const name of ["states", "created", "repo"])
+      fs.cpSync(path.join(this.dir, name), path.join(lastDir, name), { recursive: true });
+    fs.copyFileSync(params.DB_MAIN_PATH, path.join(lastDir, "maindb.json"));
+    // To not record the commands that follow
+    fs.renameSync(snapshotsDir, path.join(this.dir, "restarts"));
+    return count + 1;
+  }
+
+  /** Leaves the node as if the dappmanager had restarted during the recorded change, and nothing had run since */
+  restartAt(index: number): void {
+    const snapshotDir = path.join(this.dir, "restarts", String(index));
+    for (const name of ["states", "created", "repo"]) {
+      fs.rmSync(path.join(this.dir, name), { recursive: true, force: true });
+      fs.cpSync(path.join(snapshotDir, name), path.join(this.dir, name), { recursive: true });
+    }
+    const { "pending-starts": pendingStarts = {}, ...mainDb } = JSON.parse(
+      fs.readFileSync(path.join(snapshotDir, "maindb.json"), "utf8")
+    );
+    db.clearMainDb();
+    db.writeMainDbKeysRaw(mainDb);
+    setInterrupted(pendingStarts);
+    // They are read again from the compose file of each container
+    for (const networksOrFile of [this.containerNetworks, this.createdWith])
+      for (const name of Object.keys(networksOrFile)) delete networksOrFile[name];
   }
 
   containerName(dnpName: string, serviceName: string): string {

@@ -40,6 +40,10 @@ describe("forgetServicesToStart", () => {
     expect(db.isForgottenSince(dnpName, mark)).to.equal(true);
     expect(db.isForgottenSince(`hoodi-${dnpName}`, mark)).to.equal(false);
     expect(db.isForgottenSince(dnpName, db.getForgetMark())).to.equal(false);
+
+    expect(db.recordPendingStart(dnpName, { services: ["api"], reason: "install" }, mark)).to.equal(false);
+    expect(pendingStarts.get(dnpName)).to.equal(undefined);
+    expect(db.recordPendingStart(dnpName, { services: ["api"], reason: "install" }, db.getForgetMark())).to.equal(true);
   });
 
   it("Forgets what is recorded while the package is being stopped", async () => {
@@ -75,5 +79,27 @@ describe("forgetServicesToStart", () => {
     db.forgetServicesOnFullDisk(dnpName);
     expect(pendingStarts.getInterrupted()).to.deep.equal({});
     expect(pendingStarts.get(dnpName)?.services).to.deep.equal([]);
+  });
+
+  it("Forgets any other operation if the disk is full", () => {
+    pendingStarts.set(dnpName, { services: ["api"], reason: "install" });
+    const mark = db.getForgetMark();
+    db.forgetServicesOnFullDisk(dnpName);
+    expect(pendingStarts.get(dnpName)).to.equal(undefined);
+    // The operation does not record it again
+    expect(db.recordPendingStart(dnpName, { services: ["api"], reason: "install" }, mark)).to.equal(false);
+  });
+
+  it("Leaves to an operation what the one before it left to start, except a client change", () => {
+    const { getLeftOver } = pendingStarts;
+    expect(getLeftOver(dnpName, "install")).to.deep.equal([]);
+    pendingStarts.set(dnpName, { services: ["api"], reason: "backup" });
+    // The backup in progress starts them
+    expect(getLeftOver(dnpName, "install")).to.equal(null);
+    pendingStarts.setInterrupted(dnpName);
+    expect(getLeftOver(dnpName, "install")).to.deep.equal(["api"]);
+    pendingStarts.set(dnpName, { services: ["api"], reason: "switch" });
+    pendingStarts.setInterrupted(dnpName);
+    expect(getLeftOver(dnpName, "install")).to.equal(null);
   });
 });

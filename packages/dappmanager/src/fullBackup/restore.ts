@@ -652,6 +652,9 @@ class RestoreContext {
         userSettings,
         start: startNow
       });
+      // An update leaves a package stopped that was stopped, also by an install that a dappmanager
+      // restart interrupted
+      if (startNow) await this.deps.startPackage(dnpName);
     } else if (installed) {
       await this.deps.applySettings({ dnpName, isCore: entry.isCore, userSettings, start: startNow });
     }

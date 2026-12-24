@@ -4,6 +4,7 @@ import { dockerComposeStart, dockerComposeStop, listPackageNoThrow, withComposeL
 import { logs } from "@dappnode/logger";
 import { getDockerComposePath } from "@dappnode/utils";
 import { InstalledPackageData, PackageContainer } from "@dappnode/types";
+import { isEqual, uniq } from "lodash-es";
 
 /**
  * Packages that are never stopped to copy their backup data, even if that
@@ -29,6 +30,7 @@ export interface PackageStopDocker {
 }
 
 export interface PackageStopOptions {
+  startIfInterrupted?: boolean;
   keepStopped?: boolean;
 }
 
@@ -59,19 +61,24 @@ export function activeServices(pkg: Pick<InstalledPackageData, "containers">): s
  * restart it, or null if nothing was running. If the stop fails, the
  * containers it did stop are started again before the error is thrown.
  *
+ * @param startIfInterrupted If the package can't be restarted, or the dappmanager
+ * restarts before, start it later. Only when its data is just read, and the
+ * package is not left stopped afterwards
  * @param keepStopped The package is only restarted if the operation fails: until
  * then nothing else may start it
  */
 export async function stopPackageForBackup(
   pkg: Pick<InstalledPackageData, "dnpName" | "isCore">,
   docker: PackageStopDocker = defaultDocker,
-  { keepStopped = false }: PackageStopOptions = {}
+  { startIfInterrupted = false, keepStopped = false }: PackageStopOptions = {}
 ): Promise<RestartPackage | null> {
   const { dnpName } = pkg;
   const composePath = getDockerComposePath(dnpName, pkg.isCore);
   let services: string[] = [];
   let forgotten: db.ForgottenServices | undefined;
   let forgetMark = db.getForgetMark();
+  let isRecorded = false;
+  let pendingStart: db.PendingStart | undefined;
 
   const stop = async (): Promise<void> => {
     // `pkg` may have been read long ago
@@ -81,9 +88,15 @@ export async function stopPackageForBackup(
     // which starting the containers one by one does not. Naming the services
     // keeps the ones the user had stopped stopped, unless a named one depends
     // on them
-    services = activeServices({ containers });
+    const active = activeServices({ containers });
+    services = active;
+    if (startIfInterrupted) {
+      services = uniq([...active, ...(db.pendingStarts.getLeftOver(dnpName, "backup") ?? [])]);
+      isRecorded = db.recordPendingStart(dnpName, { services, reason: "backup" }, forgetMark);
+    }
+    pendingStart = db.pendingStarts.get(dnpName);
 
-    if (services.length > 0) {
+    if (active.length > 0) {
       const timeouts = containers.map((c) => c.dockerTimeout).filter((t): t is number => typeof t === "number");
       await docker.composeStop(composePath, timeouts.length > 0 ? { timeout: Math.max(...timeouts) } : {});
     }
@@ -99,13 +112,29 @@ export async function stopPackageForBackup(
     if (stillActive.length > 0) throw Error(`these services are still running: ${stillActive.join(", ")}`);
   };
 
+  /** A client change does not wait for the restart to record that it replaces the package */
+  const isOwnRecord = (): boolean => isRecorded && db.pendingStarts.get(dnpName)?.reason === "backup";
+
+  const isUnchanged = (): boolean =>
+    !db.isForgottenSince(dnpName, forgetMark) && isEqual(db.pendingStarts.get(dnpName), pendingStart);
+
   const start = async (): Promise<void> => {
-    // It may have been started, stopped or removed since
-    if (!(forgotten ? db.undoForgetServicesToStart(forgotten) : !db.isForgottenSince(dnpName, forgetMark)))
+    // It may have been started, stopped or removed since, or another operation has to start it
+    if (!(forgotten ? db.undoForgetServicesToStart(forgotten) : isUnchanged()))
       return logs.info(`Not starting ${dnpName} after its backup, it was changed meanwhile`);
-    if (services.length > 0) await docker.composeStart(composePath, services);
+    if (services.length === 0) return;
+    await docker.composeStart(composePath, services);
+    if (isOwnRecord()) db.pendingStarts.remove(dnpName);
   };
-  const restart: RestartPackage = () => withComposeLock(composePath, start);
+  const restart: RestartPackage = async () => {
+    try {
+      await withComposeLock(composePath, start);
+    } catch (e) {
+      // Also if it could not wait any longer for another operation of the package
+      if (isOwnRecord()) db.pendingStarts.setInterrupted(dnpName);
+      throw e;
+    }
+  };
 
   try {
     // Not during an `up` of the package, which could start it after it's stopped

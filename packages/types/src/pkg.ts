@@ -43,6 +43,7 @@ export type InstallPackageDataPaths = Pick<
   | "isUpdate"
   | "dockerTimeout"
   | "containersStatus"
+  | "forgetMark"
 >;
 
 export interface InstallPackageData extends PackageRelease {
@@ -59,6 +60,8 @@ export interface InstallPackageData extends PackageRelease {
   fileUploads?: { [serviceName: string]: { [containerPath: string]: string } };
   dockerTimeout: number | undefined;
   containersStatus: ContainersStatus;
+  /** Taken before reading `containersStatus`, see `isForgottenSince` of the db */
+  forgetMark?: number;
 }
 
 export interface ReleaseWarnings {

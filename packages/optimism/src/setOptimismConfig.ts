@@ -137,7 +137,9 @@ async function stopPkgsByDnpNames(dnpNames: ExecutionClientOptimism[]) {
 
 async function stopAllContainers(pkgs: InstalledPackageData[]): Promise<void> {
   for (const pkg of pkgs)
-    for (const container of pkg.containers) if (container.running) await dockerContainerStop(container.containerName);
+    await db.withForgottenServicesToStart(pkg.dnpName, async () => {
+      for (const container of pkg.containers) if (container.running) await dockerContainerStop(container.containerName);
+    });
 }
 
 async function startAllContainers(pkg: InstalledPackageData): Promise<void> {

@@ -10,6 +10,8 @@ import { params } from "@dappnode/params";
 import { ContainersStatus, ContainerState, InstallPackageData } from "@dappnode/types";
 import { getDockerComposePath } from "@dappnode/utils";
 import { startPendingServices } from "../../../src/installer/pendingStarts.js";
+import { rollbackPackages } from "../../../src/installer/rollbackPackages.js";
+import { runPackages } from "../../../src/installer/runPackages.js";
 import { disconnectDocker } from "../../../../dockerApi/test/disconnectDocker.js";
 
 describe("installer > pendingStarts", () => {
@@ -17,7 +19,9 @@ describe("installer > pendingStarts", () => {
   const originalRepoDir = params.REPO_DIR;
   const originalListContainers = docker.listContainers;
   const signer = "web3signer.dnp.dappnode.eth";
-  const newClient = "geth.dnp.dappnode.eth";
+  const geth = "geth.dnp.dappnode.eth";
+  const newClient = geth;
+  const log = (): void => undefined;
   let reconnectDocker: () => void;
   let testDir: string;
 
@@ -30,7 +34,7 @@ describe("installer > pendingStarts", () => {
     });
   }
 
-  function mockPackage(dnpName: string, services: string[], stopped: string[] = []): InstallPackageData {
+  function mockPackage(dnpName: string, services: string[]): InstallPackageData {
     const composePath = getDockerComposePath(dnpName, false);
     const compose = new ComposeEditor({
       version: "3.5",
@@ -42,9 +46,6 @@ describe("installer > pendingStarts", () => {
       )
     });
     compose.writeTo(composePath);
-    const containersStatus: ContainersStatus = Object.fromEntries(
-      stopped.map((serviceName) => [serviceName, { targetStatus: "stopped", dockerTimeout: undefined }])
-    );
     const file = (name: string): string => path.join(testDir, `${dnpName}-${name}`);
     return {
       dnpName,
@@ -57,13 +58,15 @@ describe("installer > pendingStarts", () => {
       imagePath: file("image"),
       compose: compose.compose,
       manifest: {},
-      containersStatus
+      containersStatus: {}
     } as unknown as InstallPackageData;
   }
 
   function mockContainers(dnpName: string, states: Record<string, ContainerState>): void {
-    docker.listContainers = (async () =>
-      Object.entries(states).map(([serviceName, State]) => ({
+    const listOthers = docker.listContainers;
+    docker.listContainers = (async (options) => [
+      ...(await listOthers(options)),
+      ...Object.entries(states).map(([serviceName, State]) => ({
         Id: serviceName,
         Names: [`/DAppNodePackage-${serviceName}.${dnpName}`],
         Image: "image:0.1.0",
@@ -72,7 +75,8 @@ describe("installer > pendingStarts", () => {
         Mounts: [],
         State,
         Status: ""
-      }))) as unknown as typeof docker.listContainers;
+      }))
+    ]) as unknown as typeof docker.listContainers;
   }
 
   beforeEach(() => {
@@ -101,6 +105,176 @@ echo "$*|$(tr -d '\\n' < ${params.DB_MAIN_PATH})" >> ${testDir}/commands
     docker.listContainers = originalListContainers;
     reconnectDocker();
     fs.rmSync(testDir, { recursive: true, force: true });
+  });
+
+  it("Records the services an install has to start until it has started them", async () => {
+    mockContainers(signer, { web3signer: "running", brain: "running", flyway: "exited" });
+    await runPackages([mockPackage(geth, ["geth"]), mockPackage(signer, ["web3signer", "brain", "flyway"])], log);
+
+    const commands = getCommands();
+    expect(commands.map(({ command }) => command)).to.deep.equal([
+      "up --no-start --remove-orphans",
+      "up --detach",
+      "up --no-start --remove-orphans",
+      "up --no-start",
+      "up --detach web3signer brain"
+    ]);
+    // The package that follows is recorded from the start
+    expect(commands[0].recorded[geth].services).to.deep.equal(["geth"]);
+    expect(commands[0].recorded[signer].services).to.deep.equal(["web3signer", "brain"]);
+    expect(Object.keys(commands[2].recorded)).to.deep.equal([signer]);
+    expect(db.pendingStarts.get(signer)).to.equal(undefined);
+  });
+
+  it("Does not record a package that must stay stopped", async () => {
+    db.pendingStarts.set(geth, { services: ["geth"], reason: "backup" });
+    mockContainers(signer, { web3signer: "exited", brain: "exited" });
+    await runPackages([mockPackage(geth, ["geth"]), mockPackage(signer, ["web3signer", "brain"])], log, {
+      installStopped: [geth]
+    });
+
+    for (const { recorded } of getCommands()) expect(recorded).to.deep.equal({});
+  });
+
+  it("Starts what an interrupted update left stopped when the package is updated again", async () => {
+    mockContainers(signer, { web3signer: "exited", brain: "running", flyway: "exited" });
+    db.pendingStarts.set(signer, { services: ["web3signer"], reason: "install" });
+    db.pendingStarts.setInterrupted(signer);
+    await runPackages([mockPackage(signer, ["web3signer", "brain", "flyway"])], log);
+
+    const commands = getCommands();
+    expect(commands[0].recorded[signer].services).to.deep.equal(["web3signer", "brain"]);
+    expect(commands.map(({ command }) => command)).to.include("up --detach web3signer brain");
+    expect(db.pendingStarts.get(signer)).to.equal(undefined);
+  });
+
+  it("Does not start a package that was stopped after the install began", async () => {
+    const pkg = mockPackage(signer, ["web3signer"]);
+    // Read before the download
+    pkg.containersStatus = { web3signer: { targetStatus: "running", dockerTimeout: undefined } };
+    mockContainers(signer, { web3signer: "exited" });
+    await runPackages([pkg], log);
+
+    const commands = getCommands();
+    expect(commands.map(({ command }) => command)).to.deep.equal(["up --no-start --remove-orphans", "up --no-start"]);
+    for (const { recorded } of commands) expect(recorded).to.deep.equal({});
+  });
+
+  for (const forgetOn of ["Preparing package...", "Starting package... "])
+    it(`Does not start a package that the user stops at "${forgetOn}"`, async () => {
+      mockContainers(signer, { web3signer: "running" });
+      await runPackages([mockPackage(signer, ["web3signer"])], (_dnpName, message) => {
+        if (message !== forgetOn) return;
+        docker.listContainers = (async () => []) as typeof docker.listContainers;
+        mockContainers(signer, { web3signer: "exited" });
+        db.forgetServicesToStart(signer);
+      });
+
+      expect(getCommands().map(({ command }) => command)).to.not.include("up --detach");
+      expect(db.pendingStarts.get(signer)).to.equal(undefined);
+    });
+
+  it("Does not start a package that the user stopped during an update that is rolled back", async () => {
+    const pkg = mockPackage(signer, ["web3signer"]);
+    mockContainers(signer, { web3signer: "created" });
+    pkg.forgetMark = db.getForgetMark();
+    db.forgetServicesToStart(signer);
+    await rollbackPackages([pkg], log);
+
+    expect(getCommands().map(({ command }) => command)).to.deep.equal(["up --no-start"]);
+  });
+
+  it("Leaves a package that is being backed up to its backup", async () => {
+    mockContainers(signer, { web3signer: "exited" });
+    db.pendingStarts.set(signer, { services: ["web3signer"], reason: "backup" });
+    await runPackages([mockPackage(signer, ["web3signer"])], log);
+
+    expect(getCommands().map(({ command }) => command)).to.not.include("up --detach");
+    expect(db.pendingStarts.get(signer)?.reason).to.equal("backup");
+  });
+
+  it("Starts a package whose backup ends while the ones before it are installed", async () => {
+    mockContainers(geth, { geth: "running" });
+    mockContainers(signer, { web3signer: "exited" });
+    db.pendingStarts.set(signer, { services: ["web3signer"], reason: "backup" });
+    await runPackages([mockPackage(geth, ["geth"]), mockPackage(signer, ["web3signer"])], (dnpName, message) => {
+      if (dnpName !== geth || message !== "Starting package... ") return;
+      docker.listContainers = (async () => []) as typeof docker.listContainers;
+      mockContainers(geth, { geth: "created" });
+      mockContainers(signer, { web3signer: "running" });
+      db.pendingStarts.remove(signer);
+    });
+
+    const commands = getCommands();
+    expect(commands[commands.length - 1].command).to.equal("up --detach");
+    expect(db.pendingStarts.get(signer)).to.equal(undefined);
+  });
+
+  it("Leaves a client that is being replaced to its change", async () => {
+    mockContainers(signer, { web3signer: "running" });
+    await runPackages([mockPackage(signer, ["web3signer"])], (_dnpName, message) => {
+      if (message !== "Starting package... ") return;
+      docker.listContainers = (async () => []) as typeof docker.listContainers;
+      mockContainers(signer, { web3signer: "created" });
+      db.pendingStarts.set(signer, { services: ["web3signer"], reason: "switch", newClient });
+    });
+
+    expect(getCommands().map(({ command }) => command)).to.not.include("up --detach");
+    expect(db.pendingStarts.get(signer)?.reason).to.equal("switch");
+  });
+
+  it("Does not record core, which must only run when it's installed", async () => {
+    await runPackages([mockPackage(params.coreDnpName, ["core"])], log);
+
+    for (const { recorded } of getCommands()) expect(recorded).to.deep.equal({});
+  });
+
+  it("Removes the record when the install is rolled back", async () => {
+    db.pendingStarts.set(geth, { services: ["geth"], reason: "install" });
+    db.pendingStarts.set(signer, { services: ["web3signer"], reason: "install" });
+    await rollbackPackages(
+      [mockPackage(geth, ["geth"]), { ...mockPackage(signer, ["web3signer"]), isUpdate: false }],
+      log
+    );
+
+    const commands = getCommands();
+    expect(commands.map(({ command }) => command)).to.deep.equal(["up --detach", "rm --force --stop"]);
+    // A package that was not installed is never started later
+    expect(Object.keys(commands[0].recorded)).to.deep.equal([geth]);
+    expect(db.pendingStarts.get(geth)).to.equal(undefined);
+  });
+
+  it("Leaves the services for later if the previous version can't be started either", async () => {
+    db.pendingStarts.set(geth, { services: ["geth"], reason: "install" });
+    fs.writeFileSync(path.join(testDir, "docker"), "#!/bin/sh\nexit 1\n");
+    await rollbackPackages([mockPackage(geth, ["geth"])], log);
+
+    expect(Object.keys(db.pendingStarts.getInterrupted())).to.deep.equal([geth]);
+  });
+
+  it("Starts what an interrupted update left stopped if the next one fails before it's reached", async () => {
+    // Read before the download
+    const containersStatus: ContainersStatus = {
+      web3signer: { targetStatus: "stopped", dockerTimeout: undefined },
+      brain: { targetStatus: "running", dockerTimeout: undefined },
+      flyway: { targetStatus: "stopped", dockerTimeout: undefined }
+    };
+    db.pendingStarts.set(signer, { services: ["web3signer"], reason: "install" });
+    db.pendingStarts.setInterrupted(signer);
+    await rollbackPackages([{ ...mockPackage(signer, ["web3signer", "brain", "flyway"]), containersStatus }], log);
+
+    expect(getCommands().map(({ command }) => command)).to.deep.equal([
+      "up --no-start",
+      "up --detach web3signer brain"
+    ]);
+    expect(db.pendingStarts.get(signer)).to.equal(undefined);
+  });
+
+  it("Keeps the record of a client that could not be switched back", async () => {
+    db.pendingStarts.set(geth, { services: ["geth"], reason: "switch", newClient: "besu.public.dappnode.eth" });
+    await runPackages([mockPackage(geth, ["geth"])], log);
+
+    expect(db.pendingStarts.get(geth)?.reason).to.equal("switch");
   });
 
   describe("startPendingServices", () => {

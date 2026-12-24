@@ -73,6 +73,54 @@ describe("fullBackup / stopPackageForBackup", () => {
     expect(events).to.deep.equal(["stop {}", "start signer"]);
   });
 
+  it("leaves the package to be started later if it can't be restarted", async () => {
+    db.clearMainDb();
+    const docker = fakeDocker(installedPkg({ signer: "running" }), [], {
+      composeStart: async () => {
+        throw Error("docker compose start failed");
+      }
+    });
+    const restart = await stopPackageForBackup(installedPkg({ signer: "running" }), docker, {
+      startIfInterrupted: true
+    });
+    expect(db.pendingStarts.getInterrupted()).to.deep.equal({});
+    const error = await restart?.().catch((e) => e);
+    expect(error?.message).to.include("docker compose start failed");
+    expect(db.pendingStarts.getInterrupted()[dnpName].services).to.deep.equal(["signer"]);
+  });
+
+  it("keeps what another operation left to start", async () => {
+    db.clearMainDb();
+    db.pendingStarts.set(dnpName, { services: ["signer"], reason: "switch", newClient: "other.dnp.dappnode.eth" });
+    const pkg = installedPkg({ signer: "running" });
+    const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, []), { startIfInterrupted: true });
+    await restart?.();
+    expect(db.pendingStarts.get(dnpName)?.reason).to.equal("switch");
+    db.clearMainDb();
+  });
+
+  it("records what has to be started if the dappmanager restarts, only when asked to", async () => {
+    db.clearMainDb();
+    for (const startIfInterrupted of [true, false]) {
+      const pkg = installedPkg({ flyway: "exited", postgres: "running", signer: "running" });
+      const recorded: (string[] | undefined)[] = [];
+      const events: string[] = [];
+      const base = fakeDocker(pkg, events);
+      const docker = fakeDocker(pkg, events, {
+        composeStop: async (dcPath, options) => {
+          recorded.push(db.pendingStarts.get(dnpName)?.services);
+          return base.composeStop(dcPath, options);
+        },
+        listPackage: base.listPackage
+      });
+      const restart = await stopPackageForBackup(pkg, docker, { startIfInterrupted });
+      expect(recorded).to.deep.equal([startIfInterrupted ? ["postgres", "signer"] : undefined]);
+
+      await restart?.();
+      expect(db.pendingStarts.get(dnpName)).to.equal(undefined);
+    }
+  });
+
   it("passes the longest dockerTimeout of the package", async () => {
     const pkg = installedPkg({ postgres: "running", signer: "running" });
     pkg.containers[0].dockerTimeout = 30;
@@ -171,12 +219,78 @@ describe("fullBackup / stopPackageForBackup", () => {
   });
 
   it("does not start a package that the user started, stopped or removed meanwhile", async () => {
+    for (const startIfInterrupted of [true, false]) {
+      const pkg = installedPkg({ signer: "running" });
+      const events: string[] = [];
+      const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, events), { startIfInterrupted });
+      db.forgetServicesToStart(dnpName);
+      await restart?.();
+      expect(events).to.deep.equal(["stop {}"]);
+    }
+  });
+
+  it("does not start a client that is being replaced since", async () => {
     const pkg = installedPkg({ signer: "running" });
     const events: string[] = [];
-    const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, events));
-    db.forgetServicesToStart(dnpName);
+    const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, events), { startIfInterrupted: true });
+    db.pendingStarts.set(dnpName, { services: ["signer"], reason: "switch", newClient: "other.dnp.dappnode.eth" });
     await restart?.();
     expect(events).to.deep.equal(["stop {}"]);
+    expect(db.pendingStarts.get(dnpName)?.reason).to.equal("switch");
+  });
+
+  it("keeps the record of a client change that starts while the package is started", async () => {
+    for (const isStarted of [true, false]) {
+      const pkg = installedPkg({ signer: "running" });
+      const docker = fakeDocker(pkg, [], {
+        composeStart: async () => {
+          const newClient = "other.dnp.dappnode.eth";
+          db.pendingStarts.set(dnpName, { services: ["signer"], reason: "switch", newClient });
+          if (!isStarted) throw Error("port is already allocated");
+          return "";
+        }
+      });
+      const restart = await stopPackageForBackup(pkg, docker, { startIfInterrupted: true });
+      await restart?.().catch(() => undefined);
+      expect(db.pendingStarts.get(dnpName)?.reason).to.equal("switch");
+      expect(db.pendingStarts.getInterrupted()).to.deep.equal({});
+      db.clearMainDb();
+    }
+  });
+
+  it("leaves the package to be started later if another operation of it takes too long", async () => {
+    const pkg = installedPkg({ signer: "running" });
+    const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, []), { startIfInterrupted: true });
+    let release = (): void => undefined;
+    const operation = withComposeLock(
+      getDockerComposePath(dnpName, false),
+      () => new Promise<void>((resolve) => (release = resolve))
+    );
+    const { setTimeout } = globalThis;
+    // The time it waits at most passes at once
+    globalThis.setTimeout = ((fn: () => void) => setTimeout(fn, 1)) as unknown as typeof setTimeout;
+    const error = await restart?.().then(
+      () => null,
+      (e) => e
+    );
+    globalThis.setTimeout = setTimeout;
+    release();
+    await operation;
+    expect(error?.message).to.include("still in progress");
+    expect(db.pendingStarts.getInterrupted()[dnpName]?.services).to.deep.equal(["signer"]);
+  });
+
+  it("starts also what an interrupted operation left to start", async () => {
+    db.pendingStarts.set(dnpName, { services: ["postgres"], reason: "install" });
+    db.pendingStarts.setInterrupted(dnpName);
+    const pkg = installedPkg({ postgres: "exited", signer: "running" });
+    const events: string[] = [];
+    const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, events), { startIfInterrupted: true });
+    // Not while its data is copied
+    expect(db.pendingStarts.getInterrupted()).to.deep.equal({});
+    await restart?.();
+    expect(events).to.deep.equal(["stop {}", "start signer postgres"]);
+    expect(db.pendingStarts.get(dnpName)).to.equal(undefined);
   });
 
   describe("a package that is left stopped", () => {

@@ -1,6 +1,7 @@
+import * as db from "@dappnode/db";
 import { eventBus } from "@dappnode/eventbus";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
-import { getContainersStatus, dockerComposeUpPackage, listPackage } from "@dappnode/dockerapi";
+import { listPackage } from "@dappnode/dockerapi";
 import { packageInstalledHasPid, getDockerComposePath } from "@dappnode/utils";
 import { PackageEnvs } from "@dappnode/types";
 import { params } from "@dappnode/params";
@@ -44,14 +45,10 @@ export async function packageSetEnvironment({
     });
     return;
   } else {
-    await dockerComposeUpPackage({
-      composeArgs: { dnpName },
-      upAll: false,
-      containersStatus: () => getContainersStatus({ dnpName }),
+    await db.changeCompose({
+      dnpName,
       editCompose,
-      dockerComposeUpOptions: {
-        forceRecreate: packageInstalledHasPid(new ComposeFileEditor(dnp.dnpName, dnp.isCore).compose)
-      }
+      forceRecreate: packageInstalledHasPid(new ComposeFileEditor(dnp.dnpName, dnp.isCore).compose)
     });
   }
 

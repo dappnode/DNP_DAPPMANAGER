@@ -1,10 +1,11 @@
 import { eventBus } from "@dappnode/eventbus";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
-import { getContainersStatus, dockerComposeUpPackage, listPackage, listPackageContainers } from "@dappnode/dockerapi";
+import { listPackage, listPackageContainers } from "@dappnode/dockerapi";
 import { packageInstalledHasPid } from "@dappnode/utils";
 import { PackageEnvs } from "@dappnode/types";
 import { params } from "@dappnode/params";
 import { logs } from "@dappnode/logger";
+import { changeCompose } from "./changeCompose.js";
 
 const retryFailedValueAfter = 24 * 60 * 60 * 1000; // 1 day
 
@@ -113,14 +114,10 @@ async function packageSetEnvironment({
 
   // Packages sharing PID or must be recreated:
   // - Packages sharing PID must be recreated to ensure startup order
-  await dockerComposeUpPackage({
-    composeArgs: { dnpName },
-    upAll: false,
-    containersStatus: () => getContainersStatus({ dnpName }),
+  await changeCompose({
+    dnpName,
     editCompose,
-    dockerComposeUpOptions: {
-      forceRecreate: packageInstalledHasPid(new ComposeFileEditor(dnp.dnpName, dnp.isCore).compose)
-    }
+    forceRecreate: packageInstalledHasPid(new ComposeFileEditor(dnp.dnpName, dnp.isCore).compose)
   });
   // Emit packages update
   eventBus.requestPackages.emit();

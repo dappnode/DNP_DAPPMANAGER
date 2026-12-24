@@ -161,6 +161,45 @@ describe("stakers > setStakerConfig", () => {
     expect(isStakerConfigChanging(network)).to.equal(false);
   });
 
+  it("Stops a client of a first selection that did not end", async () => {
+    await consensus.DbHandlers[network].set(undefined);
+    node.setState(Teku, "beacon-chain", "exited");
+    node.setState(Teku, "validator", "exited");
+    const restarts = await node.recordRestarts(() => select(Lighthouse));
+    // Once it has been started, and before it's stored as the selected one
+    node.restartAt(restarts - 2);
+    expect(consensus.DbHandlers[network].get() ?? null).to.equal(null);
+    expect(isRunning(Lighthouse)).to.equal(true);
+    expect(await consensus.isUnselectedClient(Lighthouse)).to.equal(true);
+    expect(await consensus.isUnselectedClient(Nimbus)).to.equal(false);
+
+    await select(Nimbus);
+    expect(isRunning(Lighthouse)).to.equal(false);
+    expect(isRunning(Nimbus)).to.equal(true);
+    expect(await consensus.isUnselectedClient(Lighthouse)).to.equal(false);
+    expect(await consensus.isUnselectedClient(Nimbus)).to.equal(false);
+  });
+
+  it("Knows that a client is not selected if only its compose file was written", async () => {
+    await select(Lighthouse);
+    await consensus.DbHandlers[network].set(undefined);
+    node.removeContainers(Lighthouse);
+    expect(await consensus.isUnselectedClient(Lighthouse)).to.equal(true);
+    expect(await consensus.isUnselectedClient(Prysm)).to.equal(false);
+  });
+
+  it("Knows which execution clients are not selected", async () => {
+    const execution = new Execution(node.dappnodeInstaller);
+    const { Geth, Besu } = ExecutionClientHoodi;
+    node.addPackage(Geth, { geth: "exited" });
+    node.addPackage(Besu, { besu: "exited" });
+    await select(Teku, { executionDnpName: Geth });
+    expect(await execution.isUnselectedClient(Geth)).to.equal(false);
+    await execution.DbHandlers[network].set(undefined);
+    expect(await execution.isUnselectedClient(Geth)).to.equal(true);
+    expect(await execution.isUnselectedClient(Besu)).to.equal(false);
+  });
+
   it("Does not select another client while one can't be stopped", async () => {
     node.setState(Teku, "beacon-chain", "exited");
     node.setState(Teku, "validator", "exited");
@@ -230,5 +269,147 @@ describe("stakers > setStakerConfig", () => {
       await select(Lighthouse);
       expect(isRunning(Lighthouse)).to.equal(true);
     });
+  });
+
+  describe("the selected client, when it's applied again", () => {
+    it("Goes on as it was if it can't start", async () => {
+      node.setState(Teku, "validator", "exited");
+      node.failToStart(Teku);
+      expect(await getError(select(Teku))).to.include("port is already allocated");
+      expect(db.pendingStarts.getInterrupted()[Teku]?.services).to.deep.equal(["beacon-chain"]);
+    });
+
+    it("Has all its services started later if the dappmanager restarts meanwhile, also the stopped ones", async () => {
+      node.setState(Teku, "beacon-chain", "exited");
+      await node.recordRestarts(() => select(Teku));
+      node.restartAt(0);
+      expect(db.pendingStarts.getInterrupted()[Teku]?.services).to.deep.equal(["beacon-chain", "validator"]);
+    });
+
+    it("Is started again if a change to another client fails while its settings are being changed", async () => {
+      const change = db.changeCompose({
+        dnpName: Teku,
+        editCompose: () => {
+          const composeEditor = new ComposeFileEditor(Teku, false);
+          composeEditor.services()["beacon-chain"].mergeEnvs({ LOG_LEVEL: "debug" });
+          composeEditor.write();
+        }
+      });
+      while (!db.pendingStarts.get(Teku)) await new Promise((resolve) => setImmediate(resolve));
+      expect(await getError(select(Prysm))).to.equal("download failed");
+      await change;
+      expect(node.states(Teku)).to.deep.equal(running);
+      expect(db.pendingStarts.get(Teku)).to.equal(undefined);
+    });
+
+    it("Is started later if the dappmanager restarts meanwhile", async () => {
+      await node.recordRestarts(() => select(Teku));
+      node.restartAt(0);
+      expect(db.pendingStarts.getInterrupted()[Teku]?.services).to.deep.equal(["beacon-chain", "validator"]);
+    });
+
+    it("Has nothing left to start once it runs", async () => {
+      await select(Teku);
+      expect(db.pendingStarts.get(Teku)).to.equal(undefined);
+      expect(node.states(Teku)).to.deep.equal(running);
+    });
+  });
+
+  describe("after any sequence of changes, errors and dappmanager restarts", function () {
+    this.timeout(60 * 1000);
+
+    const noError = (): void => undefined;
+    const failToStart = (dnpName: string) => () => node.failToStart(dnpName);
+    const failToStop = (dnpName: string) => () => node.failToRecreate(dnpName);
+    const failToStartAndStop = (dnpName: string) => () => {
+      node.failToStart(dnpName);
+      node.failToRecreate(dnpName);
+    };
+
+    const { Geth, Besu, Nethermind, Erigon } = ExecutionClientHoodi;
+    const roles = [
+      {
+        role: "consensus",
+        /** Services of each client. The first one is selected */
+        clients: Object.fromEntries([Teku, Lighthouse, Nimbus].map((name) => [name, Object.keys(running)])),
+        notInstalled: Prysm,
+        getComponent: () => new Consensus(node.dappnodeInstaller),
+        change: (client: string | null) => select(client)
+      },
+      {
+        role: "execution",
+        clients: { [Geth]: ["geth", "api"], [Besu]: ["besu", "api"], [Nethermind]: ["nethermind", "api"] },
+        notInstalled: Erigon,
+        getComponent: () => new Execution(node.dappnodeInstaller),
+        change: (client: string | null) => select(Teku, { executionDnpName: client })
+      }
+    ];
+
+    for (const { role, clients, notInstalled, getComponent, change } of roles) {
+      const [current, other, third] = Object.keys(clients);
+      const changes: Record<string, { client: string | null; setErrors: () => void }> = {
+        "to another client": { client: other, setErrors: noError },
+        "to one that can't start": { client: other, setErrors: failToStart(other) },
+        "to one that can't start nor be stopped": { client: other, setErrors: failToStartAndStop(other) },
+        "to another one, and the previous one can't be stopped": { client: other, setErrors: failToStop(current) },
+        "to one that can't be downloaded": { client: notInstalled, setErrors: noError },
+        "to the same one": { client: current, setErrors: noError },
+        "to the same one, that can't start": { client: current, setErrors: failToStart(current) },
+        "to none": { client: null, setErrors: noError },
+        "to none, and it can't be stopped": { client: null, setErrors: failToStop(current) }
+      };
+
+      for (const [name, { client, setErrors }] of Object.entries(changes))
+        it(`Runs one ${role} client at most, and the selected one: ${name}`, async () => {
+          const component = getComponent();
+          const getSelected = (): string | null => component.DbHandlers[network].get() ?? null;
+          const getRunning = (): string[] => Object.keys(clients).filter(isRunning);
+          const isInterruptedSwitch = (): boolean =>
+            Object.values(db.pendingStarts.getInterrupted()).some(({ reason }) => reason === "switch");
+          await component.DbHandlers[network].set(current as never);
+          for (const [dnpName, services] of Object.entries(clients))
+            node.addPackage(
+              dnpName,
+              Object.fromEntries(services.map((service) => [service, dnpName === current ? "running" : "exited"]))
+            );
+
+          /** At most one client runs, and the selected one runs or is started later */
+          const assertOneClient = (sequence: string): void => {
+            expect(getRunning().length, `${sequence}: ${getRunning().join(" and ")} run`).to.be.lessThan(2);
+            const selected = getSelected();
+            // The user wanted it stopped if the change was to none. Then the alert of the selected clients tells
+            if (selected && client !== null)
+              expect(
+                isRunning(selected) || Boolean(db.pendingStarts.get(selected)),
+                `${sequence}: ${selected}`
+              ).to.equal(true);
+          };
+
+          setErrors();
+          const restarts = await node.recordRestarts(() => change(client));
+          for (let restart = 0; restart < restarts; restart++)
+            for (const isResumed of [true, false])
+              for (const next of [current, other, third, null]) {
+                const sequence = `restart ${restart}, ${isResumed ? "resumed, " : ""}then to ${next}`;
+                setErrors();
+                node.restartAt(restart);
+                assertOneClient(sequence);
+                if (isResumed) {
+                  await component.undoInterruptedSwitch(network).catch(() => undefined);
+                  assertOneClient(sequence);
+                  if (setErrors === noError) expect(isInterruptedSwitch(), sequence).to.equal(false);
+                }
+                await getError(change(next));
+                assertOneClient(sequence);
+
+                node.failToStart("");
+                node.failToRecreate("");
+                await change(next);
+                expect(getRunning(), sequence).to.deep.equal(next ? [next] : []);
+                expect(getSelected(), sequence).to.equal(next);
+                expect(db.pendingStarts.getInterrupted(), sequence).to.deep.equal({});
+              }
+        });
+    }
   });
 });

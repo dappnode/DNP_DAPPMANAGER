@@ -53,7 +53,7 @@ export async function dockerComposeUpPackage({
     throw Error(`No docker-compose found for ${dnpName} at ${composePath}`);
   }
 
-  const up = async (containersStatus?: ContainersStatus): Promise<void> => {
+  const up = async (containersStatus?: ContainersStatus, startAll = upAll): Promise<void> => {
     // TODO: restartDappmanagerPatch should be placed here. Its not placed in this module
     // because it adds a lot of complexity to create a new module for it.
 
@@ -79,7 +79,7 @@ export async function dockerComposeUpPackage({
     );
     
     try {
-      if (upAll || serviceNames.length === servicesToStart.length || dnpName === params.coreDnpName) {
+      if (startAll || serviceNames.length === servicesToStart.length || dnpName === params.coreDnpName) {
         // Run docker-compose up on all services for:
         // - packages with all services running
         // - core package, it must be executed always. No matter the previous status
@@ -132,7 +132,8 @@ export async function dockerComposeUpPackage({
       writeFileAtomic(composePath, previousCompose);
       let outcome = COMPOSE_REVERTED;
       try {
-        await up(containersStatus);
+        // As it was before: also without the services that `upAll` was going to start
+        await up(containersStatus, upAll && !containersStatus);
       } catch (revertError) {
         logs.error(`Error on up of ${dnpName} with its previous compose file`, revertError);
         outcome = COMPOSE_REVERTED_NOT_STARTED;
