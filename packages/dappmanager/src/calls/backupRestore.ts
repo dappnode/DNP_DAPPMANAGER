@@ -63,7 +63,11 @@ export async function backupRestore({
     // delete the restored files (e.g. SQLite removing its -wal). The docker
     // archive API restores into stopped containers and creates missing folders
     let restart: RestartPackage | null = null;
-    if (canStopForBackup(dnp)) restart = await stopPackageForBackup(dnp);
+    if (canStopForBackup(dnp)) {
+      restart = await stopPackageForBackup(dnp);
+      // It was stopped, and it's left stopped with the restored data
+      if (!restart) db.forgetServicesToStart(dnpName);
+    }
 
     for (const { name, path: toPath, service } of backup) {
       try {

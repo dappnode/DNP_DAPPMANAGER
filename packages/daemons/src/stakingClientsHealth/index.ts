@@ -50,11 +50,20 @@ function getSelectedClients(execution: Execution, consensus: Consensus, signer: 
 }
 
 /** Packages that are stopped by the dappmanager itself right now, which has its own feedback */
-function isPaused({ network, dnpName }: SelectedClient, dnp?: InstalledPackageData): boolean {
+export function isPaused({ network, dnpName }: SelectedClient, dnp?: InstalledPackageData): boolean {
   const isDiskFull = Object.values(db.diskUsageThreshold.getAll()).some(Boolean);
+  // They stay stopped for a while after the disk is no longer full
+  const stoppedByDiskUsage = db.diskUsageStoppedContainers.get();
+  const isStoppedByDiskUsage = dnp?.containers.some((c) => c.containerName in stoppedByDiskUsage);
   const isHeldByRestore =
     db.fullBackupRestoreHeldStopped.get().includes(dnpName) && !dnp?.containers.some((c) => c.running);
-  return isDiskFull || isHeldByRestore || packageIsInstalling(dnpName) || isStakerConfigChangeRecent(network);
+  return (
+    isDiskFull ||
+    isStoppedByDiskUsage ||
+    isHeldByRestore ||
+    packageIsInstalling(dnpName) ||
+    isStakerConfigChangeRecent(network)
+  );
 }
 
 async function getClientContainer({ containerId, serviceName, state }: PackageContainer): Promise<ClientContainer> {

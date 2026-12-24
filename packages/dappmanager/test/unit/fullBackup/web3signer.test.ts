@@ -469,6 +469,7 @@ describe("fullBackup / web3signer", () => {
       // The package's one-shot flyway service has exited, as always
       const brain = fakeBrain([pk1, pk2]);
       const events = brain.events;
+      db.diskUsageStoppedContainers.set({ [`DAppNodePackage-tracker.${signer}`]: 1 });
       const result = await writeFullBackup({
         password,
         outDir,
@@ -477,6 +478,8 @@ describe("fullBackup / web3signer", () => {
         deps: backupDeps(brain.client, events)
       });
 
+      // None of its services is started later
+      expect(db.diskUsageStoppedContainers.get()).to.deep.equal({});
       // Copied before the delete (it removes the keystore files), stopped after
       expect(events).to.deep.equal([
         "copy /data/keyfiles",

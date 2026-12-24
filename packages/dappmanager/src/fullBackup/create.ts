@@ -11,6 +11,7 @@ import { logs } from "@dappnode/logger";
 import { httpsPortal } from "@dappnode/httpsportal";
 import { dockerGetArchive, listPackages } from "@dappnode/dockerapi";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
+import { packageInstallInProgress } from "@dappnode/installer";
 import { getDockerComposePath, getManifestPath } from "@dappnode/utils";
 import {
   FullBackupCreateResult,
@@ -40,7 +41,13 @@ import {
   readInstalledManifest,
   VALIDATOR_DATA_LEFT_OUT
 } from "./coverage.js";
-import { activeServices, canStopForBackup, RestartPackage, stopPackageForBackup } from "./packageStop.js";
+import {
+  activeServices,
+  canStopForBackup,
+  PackageStopOptions,
+  RestartPackage,
+  stopPackageForBackup
+} from "./packageStop.js";
 import {
   BrainClient,
   createBrainClient,
@@ -92,7 +99,7 @@ export interface FullBackupDeps {
   getArchive: (containerName: string, path: string) => Promise<NodeJS.ReadableStream>;
   getHttpsMappings: () => Promise<FullBackupHttpsMappings>;
   /** Gracefully stop a package before copying its data; returns how to restart it */
-  stopForBackup: (pkg: InstalledPackageData) => Promise<RestartPackage | null>;
+  stopForBackup: (pkg: InstalledPackageData, options?: PackageStopOptions) => Promise<RestartPackage | null>;
   /** Staking Brain of a Web3Signer package */
   brainClient: (dnpName: string) => BrainClient;
   waitForBrain: (client: BrainClient) => Promise<void>;
@@ -102,7 +109,7 @@ const defaultDeps: FullBackupDeps = {
   listPackages,
   getArchive: dockerGetArchive,
   getHttpsMappings: () => httpsPortal.getMappings(),
-  stopForBackup: stopPackageForBackup,
+  stopForBackup: (pkg, options) => stopPackageForBackup(pkg, undefined, options),
   brainClient: createBrainClient,
   waitForBrain: (client) => waitForBrain(client)
 };
@@ -137,6 +144,8 @@ interface StageContext {
   skipValidatorData: boolean;
   stoppedValidators: string[];
   skippedValidators: string[];
+  /** Of the validators that must stay stopped, what was forgotten before the first copy */
+  forgottenServices: Map<string, db.ForgottenServices>;
   /** How to start again the validators this backup left stopped, if it fails */
   restartOnFailure: { dnpName: string; restart: RestartPackage }[];
   /** Web3Signer packages whose keys were deleted, to put them back if the backup fails */
@@ -390,6 +399,27 @@ async function checkWeb3signersCanExport(ctx: StageContext, packages: InstalledP
 }
 
 /**
+ * When moving, before the first copy: nothing may start a validator that is stopped. The other
+ * packages can take long to copy, and a validator must not run once its data is copied
+ */
+function forgetValidatorsToStart(ctx: StageContext, packages: InstalledPackageData[]): void {
+  if (!ctx.keepValidatorsStopped) return;
+  const validators = packages.filter((pkg) => {
+    let manifest: Manifest | null = null;
+    try {
+      manifest = readInstalledManifest(pkg.dnpName, pkg.isCore);
+    } catch {
+      // Reported when the package is staged
+    }
+    return isValidatorPackage({ dnpName: pkg.dnpName, backup: manifest?.backup ?? [] }) && canStopForBackup(pkg);
+  });
+  for (const { dnpName } of validators)
+    if (packageInstallInProgress(dnpName))
+      throw Error(`${dnpName} is being installed or updated, nothing was changed. Try again once it ends`);
+  for (const { dnpName } of validators) ctx.forgottenServices.set(dnpName, db.forgetServicesToStart(dnpName));
+}
+
+/**
  * Web3Signer when moving or reinstalling this node. Its slashing protection
  * lives in Postgres, so instead of copying it:
  * 1. Copy the keystores and the brain DB while it runs: the delete removes
@@ -478,7 +508,7 @@ async function stageWeb3signerForMove(
   // Nothing can sign with the removed keys any more; stop it anyway, like other validators
   try {
     ctx.progress.step = "stopping";
-    exported.restart = await ctx.deps.stopForBackup(pkg);
+    exported.restart = await ctx.deps.stopForBackup(pkg, { keepStopped: ctx.forgottenServices.get(pkg.dnpName) });
     ctx.stoppedValidators.push(pkg.dnpName);
   } catch (e) {
     ctx.warnings.push(`${pkg.dnpName}: could not be stopped after removing its validator keys: ${e.message}`);
@@ -611,7 +641,7 @@ async function stageBackupItemsStopped(
   if (validator && canStopForBackup(pkg)) {
     ctx.progress.step = "stopping";
     try {
-      restart = await ctx.deps.stopForBackup(pkg);
+      restart = await ctx.deps.stopForBackup(pkg, { keepStopped: ctx.forgottenServices.get(pkg.dnpName) });
       stopped = true;
     } catch (e) {
       ctx.warnings.push(`${pkg.dnpName}: could not be stopped, its data was copied while running: ${e.message}`);
@@ -648,6 +678,8 @@ async function stageBackupItemsStopped(
  */
 async function restartStoppedValidators(ctx: StageContext): Promise<string[]> {
   const notStarted: string[] = [];
+  // The ones that were not reached. Does nothing for the others
+  for (const forgotten of ctx.forgottenServices.values()) db.undoForgetServicesToStart(forgotten);
   for (const { dnpName, restart } of ctx.restartOnFailure) {
     try {
       await restart();
@@ -901,6 +933,7 @@ export async function writeFullBackup({
     skipValidatorData,
     stoppedValidators: [],
     skippedValidators: [],
+    forgottenServices: new Map(),
     restartOnFailure: [],
     slashingExports: [],
     progress
@@ -919,6 +952,7 @@ export async function writeFullBackup({
     const { warnings } = ctx;
     const installed = await deps.listPackages();
     await checkWeb3signersCanExport(ctx, installed);
+    forgetValidatorsToStart(ctx, installed);
     const dappmanagerFiles = stageDappmanagerFiles(staging);
     dappmanagerFiles.httpsMappings = await stageHttpsMappings(deps, staging, warnings);
 

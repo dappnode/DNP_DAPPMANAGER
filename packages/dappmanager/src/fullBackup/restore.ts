@@ -594,6 +594,8 @@ class RestoreContext {
   private async restorePackage(dnpName: string): Promise<void> {
     const plan = this.job.packagePlans.find((p) => p.dnpName === dnpName);
     if (!plan) throw Error(`No restore plan for ${dnpName}`);
+    // The restore decides whether the package is started
+    db.forgetServicesToStart(dnpName);
     const installed = (await this.deps.listPackages()).find((p) => p.dnpName === dnpName);
 
     if (plan.action === "remove") {

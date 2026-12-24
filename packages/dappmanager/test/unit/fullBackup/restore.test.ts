@@ -673,6 +673,17 @@ describe("fullBackup / restore", () => {
     });
   });
 
+  it("decides itself which packages to start", async () => {
+    const other = "other.dnp.dappnode.eth";
+    const { deps } = fakeNode([installedPkg(app, "1.0.0"), installedPkg(other, "1.0.0", false)]);
+    db.diskUsageStoppedContainers.set({ [`DAppNodePackage-${app}`]: 1, [`DAppNodePackage-${other}`]: 1 });
+    await startRestore({ filePath: backupFile, password, mode: "merge", confirmValidatorsOff: true, deps });
+    await waitForRestoreJob();
+
+    // The other one is not part of the restore
+    expect(db.diskUsageStoppedContainers.get()).to.deep.equal({ [`DAppNodePackage-${other}`]: 1 });
+  });
+
   it("removes packages that are not in the backup when cloning", async () => {
     const { deps, calls } = fakeNode([installedPkg("extra.dnp.dappnode.eth", "1.0.0")]);
     await startRestore({ filePath: backupFile, password, mode: "clone", confirmValidatorsOff: true, deps });

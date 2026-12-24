@@ -1,3 +1,4 @@
+import * as db from "@dappnode/db";
 import { listPackage } from "@dappnode/dockerapi";
 import { dockerContainerStop, dockerContainerStart } from "@dappnode/dockerapi";
 import { eventBus } from "@dappnode/eventbus";
@@ -41,30 +42,33 @@ export async function packageStartStop({
 
   const servicesSharingPid = getServicesSharingPid(compose, targetContainers);
 
-  if (servicesSharingPid) {
-    const targetContainersPid = dnp.containers.filter((c) =>
-      servicesSharingPid.targetPidServices.includes(c.serviceName)
-    );
-    const dependantContainersPid = dnp.containers.filter((c) =>
-      servicesSharingPid.dependantPidServices.includes(c.serviceName)
-    );
+  // From now on the package is as the user leaves it
+  await db.withForgottenServicesToStart(dnp.dnpName, async () => {
+    if (servicesSharingPid) {
+      const targetContainersPid = dnp.containers.filter((c) =>
+        servicesSharingPid.targetPidServices.includes(c.serviceName)
+      );
+      const dependantContainersPid = dnp.containers.filter((c) =>
+        servicesSharingPid.dependantPidServices.includes(c.serviceName)
+      );
 
-    if (targetContainers.every((container) => container.running)) {
-      // STOP: first stop dependatPid containers (pid must exist), second stop targetPid containers
-      await containersStop(dependantContainersPid);
-      await containersStop(targetContainersPid);
+      if (targetContainers.every((container) => container.running)) {
+        // STOP: first stop dependatPid containers (pid must exist), second stop targetPid containers
+        await containersStop(dependantContainersPid);
+        await containersStop(targetContainersPid);
+      } else {
+        // START: first start targetPid containers, second start dependantPid containers (pid must exist)
+        await containersStart(targetContainersPid);
+        await containersStart(dependantContainersPid);
+      }
     } else {
-      // START: first start targetPid containers, second start dependantPid containers (pid must exist)
-      await containersStart(targetContainersPid);
-      await containersStart(dependantContainersPid);
+      if (targetContainers.every((container) => container.running)) {
+        await containersStop(targetContainers);
+      } else {
+        await containersStart(targetContainers);
+      }
     }
-  } else {
-    if (targetContainers.every((container) => container.running)) {
-      await containersStop(targetContainers);
-    } else {
-      await containersStart(targetContainers);
-    }
-  }
+  });
 
   // Emit packages update
   eventBus.requestPackages.emit();

@@ -7,6 +7,7 @@ import tar from "tar-stream";
 import { expect } from "chai";
 import sinon from "sinon";
 import * as db from "@dappnode/db";
+import { flagPackagesAreInstalling, flagPackagesAreNotInstalling } from "@dappnode/installer";
 import { params } from "@dappnode/params";
 import { FullBackupManifest, FullBackupProgress, InstalledPackageData, PackageContainer } from "@dappnode/types";
 import {
@@ -16,7 +17,7 @@ import {
   MANIFEST_ARCHIVE_PATH
 } from "../../../src/fullBackup/create.js";
 import { createDecryptStream, EncryptOptions } from "../../../src/fullBackup/format.js";
-import { canStopForBackup } from "../../../src/fullBackup/packageStop.js";
+import { canStopForBackup, PackageStopOptions } from "../../../src/fullBackup/packageStop.js";
 
 const fast: EncryptOptions = { kdf: { log2N: 14, r: 8, p: 1 } };
 const password = "backup password 123";
@@ -360,6 +361,96 @@ describe("fullBackup / createFullBackup", () => {
       expect((e as Error).message).to.match(/Unsupported scrypt cost/);
     }
     expect(events).to.deep.equal([`stop ${dnpName}`, "copy /data/keys", `restart ${dnpName}`]);
+  });
+
+  describe("a validator that was already stopped because the disk was full", () => {
+    const validators = ["ssv.dnp.dappnode.eth", "obol-hoodi.dnp.dappnode.eth", "anchor.dnp.dappnode.eth"];
+    const containerNames = validators.map((name) => `DAppNodePackage-operator.${name}`);
+    const recorded = Object.fromEntries([...containerNames, container.containerName].map((name) => [name, 1]));
+    const stoppedDeps: FullBackupDeps = {
+      ...deps,
+      listPackages: async () => [pkg, ...validators.map((name) => ({ ...pkg, dnpName: name }))],
+      stopForBackup: async () => null
+    };
+
+    beforeEach(() => db.diskUsageStoppedContainers.set(recorded));
+    afterEach(() => db.diskUsageStoppedContainers.set({}));
+
+    it("is not started again when moving to another node", async () => {
+      const result = await createFullBackup({
+        password,
+        keepValidatorsStopped: true,
+        encryptOptions: fast,
+        deps: stoppedDeps
+      });
+      expect(result.stoppedValidators).to.have.members(validators);
+      // The rest of the packages still are
+      expect(db.diskUsageStoppedContainers.get()).to.deep.equal({ [container.containerName]: 1 });
+    });
+
+    it("is not started while the packages before it are copied", async () => {
+      // The first package, which is not a validator
+      writeManifest([{ name: "config", path: "/data/config" }]);
+      const recordedAtCopy: string[][] = [];
+      await createFullBackup({
+        password,
+        keepValidatorsStopped: true,
+        encryptOptions: fast,
+        deps: {
+          ...stoppedDeps,
+          getArchive: async () => {
+            recordedAtCopy.push(Object.keys(db.diskUsageStoppedContainers.get()));
+            return Readable.from([Buffer.from("TAR-BYTES")]);
+          }
+        }
+      });
+      expect(recordedAtCopy).to.deep.equal([[container.containerName]]);
+    });
+
+    it("is started again if the backup fails before it's reached", async () => {
+      writeManifest([{ name: "config", path: "/data/config" }]);
+      const error = await createFullBackup({
+        password,
+        keepValidatorsStopped: true,
+        encryptOptions: fast,
+        deps: {
+          ...stoppedDeps,
+          getArchive: async () => {
+            sinon.stub(fs.promises, "statfs").resolves({ bavail: 0, bsize: 1 } as fs.StatsFs);
+            return Readable.from([Buffer.from("TAR-BYTES")]);
+          }
+        }
+      }).catch((e) => e);
+      expect(error?.message).to.match(/Not enough free disk space/);
+      expect(db.diskUsageStoppedContainers.get()).to.deep.equal(recorded);
+    });
+
+    it("is not touched while it's being updated, and the backup is refused", async () => {
+      flagPackagesAreInstalling([validators[1]]);
+      const error = await createFullBackup({
+        password,
+        keepValidatorsStopped: true,
+        encryptOptions: fast,
+        deps: stoppedDeps
+      }).catch((e) => e);
+      flagPackagesAreNotInstalling([validators[1]]);
+      expect(error?.message).to.include(`${validators[1]} is being installed or updated`);
+      expect(db.diskUsageStoppedContainers.get()).to.deep.equal(recorded);
+    });
+
+    it("is still started again if the backup is not to move, or if it fails", async () => {
+      await createFullBackup({ password, encryptOptions: fast, deps: stoppedDeps });
+      expect(db.diskUsageStoppedContainers.get()).to.deep.equal(recorded);
+
+      const error = await createFullBackup({
+        password,
+        keepValidatorsStopped: true,
+        encryptOptions: { kdf: { log2N: 99, r: 8, p: 1 } },
+        deps: stoppedDeps
+      }).catch((e) => e);
+      expect(error?.message).to.match(/Unsupported scrypt cost/);
+      expect(db.diskUsageStoppedContainers.get()).to.deep.equal(recorded);
+    });
   });
 
   it("names the validators that could not be restarted after a failed backup", async () => {

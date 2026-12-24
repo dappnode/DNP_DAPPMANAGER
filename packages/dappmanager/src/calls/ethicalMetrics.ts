@@ -3,36 +3,8 @@ import { eventBus } from "@dappnode/eventbus";
 import { listPackageNoThrow } from "@dappnode/dockerapi";
 import * as db from "@dappnode/db";
 import { packageInstall } from "./packageInstall.js";
-import { logs } from "@dappnode/logger";
-import { ethicalMetricsDnpName, register, unregister } from "@dappnode/ethicalmetrics";
-import { dockerContainerStart, dockerContainerStop } from "@dappnode/dockerapi";
-
-/**
- * Disables ethical metrics if enabled:
- * - unregisters instance
- * - stops package
- */
-export async function disableEthicalMetrics(): Promise<void> {
-  // disable ethical metrics in db for installer daemon
-  db.notifications.set({
-    mail: null,
-    tgChannelId: null,
-    enabled: false
-  });
-
-  // Unregister instance
-  await unregister().catch(() => {
-    logs.error("Error unregistering ethical metrics instance");
-  });
-
-  // Stop package
-  const ethicalMetricsPkg = await listPackageNoThrow({
-    dnpName: ethicalMetricsDnpName
-  });
-  if (ethicalMetricsPkg)
-    for (const container of ethicalMetricsPkg.containers)
-      if (container.running) await dockerContainerStop(container.containerName);
-}
+import { ethicalMetricsDnpName, register } from "@dappnode/ethicalmetrics";
+import { dockerContainerStart } from "@dappnode/dockerapi";
 
 /**
  * Enables ethical metrics if not enabled:

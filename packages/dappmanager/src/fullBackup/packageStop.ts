@@ -1,5 +1,7 @@
+import * as db from "@dappnode/db";
 import { params } from "@dappnode/params";
-import { dockerComposeStart, dockerComposeStop, listPackageNoThrow } from "@dappnode/dockerapi";
+import { dockerComposeStart, dockerComposeStop, listPackageNoThrow, withComposeLock } from "@dappnode/dockerapi";
+import { logs } from "@dappnode/logger";
 import { getDockerComposePath } from "@dappnode/utils";
 import { InstalledPackageData, PackageContainer } from "@dappnode/types";
 
@@ -24,6 +26,10 @@ export interface PackageStopDocker {
   composeStop: typeof dockerComposeStop;
   composeStart: typeof dockerComposeStart;
   listPackage: typeof listPackageNoThrow;
+}
+
+export interface PackageStopOptions {
+  keepStopped?: db.ForgottenServices;
 }
 
 const defaultDocker: PackageStopDocker = {
@@ -52,41 +58,66 @@ export function activeServices(pkg: Pick<InstalledPackageData, "containers">): s
  * Resolves only once no container of the package runs: returns how to
  * restart it, or null if nothing was running. If the stop fails, the
  * containers it did stop are started again before the error is thrown.
+ *
+ * @param keepStopped The package is only restarted if the operation fails: until
+ * then nothing else may start it. What was forgotten of it so far, to undo it then
  */
 export async function stopPackageForBackup(
-  pkg: InstalledPackageData,
-  docker: PackageStopDocker = defaultDocker
+  pkg: Pick<InstalledPackageData, "dnpName" | "isCore">,
+  docker: PackageStopDocker = defaultDocker,
+  { keepStopped }: PackageStopOptions = {}
 ): Promise<RestartPackage | null> {
-  const active = pkg.containers.filter(isActive);
-  const composePath = getDockerComposePath(pkg.dnpName, pkg.isCore);
-  // `docker compose start` follows `depends_on` and `pid: service:` order,
-  // which starting the containers one by one does not. Naming the services
-  // keeps the ones the user had stopped stopped, unless a named one depends
-  // on them
-  const services = active.map((c) => c.serviceName);
-  const restart: RestartPackage | null =
-    active.length > 0
-      ? async () => {
-          await docker.composeStart(composePath, services);
-        }
-      : null;
+  const { dnpName } = pkg;
+  const composePath = getDockerComposePath(dnpName, pkg.isCore);
+  let services: string[] = [];
+  let forgotten = keepStopped;
+  let forgetMark = db.getForgetMark();
 
-  try {
-    if (active.length > 0) {
-      const timeouts = pkg.containers.map((c) => c.dockerTimeout).filter((t): t is number => typeof t === "number");
+  const stop = async (): Promise<void> => {
+    // `pkg` may have been read long ago
+    forgetMark = db.getForgetMark();
+    const containers = (await docker.listPackage({ dnpName }))?.containers ?? [];
+    // `docker compose start` follows `depends_on` and `pid: service:` order,
+    // which starting the containers one by one does not. Naming the services
+    // keeps the ones the user had stopped stopped, unless a named one depends
+    // on them
+    services = activeServices({ containers });
+
+    if (services.length > 0) {
+      const timeouts = containers.map((c) => c.dockerTimeout).filter((t): t is number => typeof t === "number");
       await docker.composeStop(composePath, timeouts.length > 0 ? { timeout: Math.max(...timeouts) } : {});
     }
-    const stopped = await docker.listPackage({ dnpName: pkg.dnpName });
-    const stillActive = (stopped?.containers ?? []).filter(isActive).map((c) => c.serviceName);
+    if (forgotten) {
+      // The user has stopped it at the same time
+      if (db.isForgottenSince(dnpName, forgetMark)) services = [];
+      // Again, now that nothing can read that it runs. Also if it was already stopped, e.g. because the disk was full
+      forgotten = db.forgetServicesToStart(dnpName, forgotten);
+    }
+
+    const stopped = await docker.listPackage({ dnpName });
+    const stillActive = activeServices({ containers: stopped?.containers ?? [] });
     if (stillActive.length > 0) throw Error(`these services are still running: ${stillActive.join(", ")}`);
+  };
+
+  const start = async (): Promise<void> => {
+    // It may have been started, stopped or removed since
+    if (!(forgotten ? db.undoForgetServicesToStart(forgotten) : !db.isForgottenSince(dnpName, forgetMark)))
+      return logs.info(`Not starting ${dnpName} after its backup, it was changed meanwhile`);
+    if (services.length > 0) await docker.composeStart(composePath, services);
+  };
+  const restart: RestartPackage = () => withComposeLock(composePath, start);
+
+  try {
+    // Not during an `up` of the package, which could start it after it's stopped
+    await withComposeLock(composePath, stop);
   } catch (e) {
     // A stop that failed part-way has taken some containers down
     try {
-      if (restart) await restart();
+      await restart();
     } catch (restartError) {
       throw Error(`${e.message}. It could not be started again, start it from its page: ${restartError.message}`);
     }
     throw e;
   }
-  return restart;
+  return services.length > 0 || forgotten ? restart : null;
 }

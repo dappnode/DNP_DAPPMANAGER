@@ -96,14 +96,17 @@ protected async getAll({
         await this.unsetStakerPkgConfig({ pkg: currentPkg, dockerNetworkName, fullnodeAliases });
     }
 
-    if (!newStakerDnpName) return;
     // set staker config
-    await this.setStakerPkgConfig({
-      dnpName: newStakerDnpName,
-      isInstalled: Boolean(await listPackageNoThrow({ dnpName: newStakerDnpName })),
-      userSettings,
-      waitIfBusy: true
-    });
+    if (newStakerDnpName)
+      await this.setStakerPkgConfig({
+        dnpName: newStakerDnpName,
+        isInstalled: Boolean(await listPackageNoThrow({ dnpName: newStakerDnpName })),
+        userSettings,
+        waitIfBusy: true
+      });
+
+    // If the change fails, the previous client is still the selected one
+    if (currentPkg && prevClient !== newStakerDnpName) db.forgetServicesToStart(currentPkg.dnpName);
   }
 
   protected async isPackageInstalled(dnpName: string): Promise<boolean> {
