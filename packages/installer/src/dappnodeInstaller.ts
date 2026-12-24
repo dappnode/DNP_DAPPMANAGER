@@ -63,7 +63,6 @@ export class DappnodeInstaller extends DappnodeRepository {
 
   private async updateProviders(): Promise<void> {
     const newIpfsUrl = getIpfsUrls();
-    // super.changeEthProvider();
     super.changeIpfsGatewayUrl(newIpfsUrl);
   }
 

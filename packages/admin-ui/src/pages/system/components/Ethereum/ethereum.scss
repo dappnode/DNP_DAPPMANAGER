@@ -1,0 +1,22 @@
+.eth-node-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.eth-node {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 1rem;
+}
+
+.eth-node-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.eth-node-help {
+  margin-top: 0.25rem;
+  opacity: 0.7;
+  font-size: 0.875rem;
+}
