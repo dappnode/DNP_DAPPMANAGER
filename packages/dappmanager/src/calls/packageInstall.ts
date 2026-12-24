@@ -68,5 +68,5 @@ async function ensureNimbusConnection(dnpName: string): Promise<void> {
   }
 
   // Not awaited
-  await consensus.persistSelectedConsensusIfInstalled(network);
+  await consensus.repairSelectedConsensusNetworks(network);
 }

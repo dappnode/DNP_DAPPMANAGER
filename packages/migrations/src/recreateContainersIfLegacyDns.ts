@@ -1,5 +1,5 @@
 import { logs } from "@dappnode/logger";
-import { listPackages, docker, dockerComposeUp } from "@dappnode/dockerapi";
+import { listPackages, docker, dockerComposeUpPackage, getContainersStatus } from "@dappnode/dockerapi";
 import { getDockerComposePath } from "@dappnode/utils";
 import { params } from "@dappnode/params";
 import { PackageContainer } from "@dappnode/types";
@@ -8,6 +8,7 @@ import { PackageContainer } from "@dappnode/types";
  * Recreate docker containers if legacy dns is still set in runtime.
  * The dns is removed from the compose files by the docker network configs daemon,
  * so a package may need one more dappmanager restart to be recreated without it.
+ * The services that are stopped stay stopped.
  * Skip for dappmanager container to avoid dangerous restart loops
  */
 export async function recreateContainersIfLegacyDns(): Promise<void> {
@@ -21,8 +22,12 @@ export async function recreateContainersIfLegacyDns(): Promise<void> {
 
       if (hasLegacyDns) {
         // containers must be recreated
-        logs.info(`pkg ${pkg.dnpName} has legacy dns, restarting it...`);
-        await dockerComposeUp(getDockerComposePath(pkg.dnpName, pkg.isCore));
+        logs.info(`pkg ${pkg.dnpName} has legacy dns, recreating it...`);
+        await dockerComposeUpPackage({
+          composeArgs: { dnpName: pkg.dnpName, composePath: getDockerComposePath(pkg.dnpName, pkg.isCore) },
+          upAll: false,
+          containersStatus: () => getContainersStatus({ dnpName: pkg.dnpName })
+        });
       }
     })
   );

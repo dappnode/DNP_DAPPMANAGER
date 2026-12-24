@@ -26,7 +26,9 @@ const networks: { network: Network; name: string; category: Category }[] = [
   { network: Network.Gnosis, name: "Gnosis", category: Category.gnosis },
   { network: Network.Hoodi, name: "Hoodi", category: Category.hoodi },
   { network: Network.Sepolia, name: "Sepolia", category: Category.sepolia },
-  { network: Network.Lukso, name: "Lukso", category: Category.lukso }
+  { network: Network.Lukso, name: "Lukso", category: Category.lukso },
+  { network: Network.StarknetMainnet, name: "Starknet", category: Category.other },
+  { network: Network.StarknetSepolia, name: "Starknet Sepolia", category: Category.other }
 ];
 
 let history: Record<string, ClientHistory> = {};
@@ -35,7 +37,7 @@ let history: Record<string, ClientHistory> = {};
  * Clients selected in Stakers. The signer has no stored selection: it is
  * needed whenever it is installed and a consensus client is selected
  */
-function getSelectedClients(execution: Execution, consensus: Consensus, signer: Signer): SelectedClient[] {
+export function getSelectedClients(execution: Execution, consensus: Consensus, signer: Signer): SelectedClient[] {
   return networks.flatMap(({ network }) => {
     const executionDnpName = execution.DbHandlers[network].get();
     const consensusDnpName = consensus.DbHandlers[network].get();

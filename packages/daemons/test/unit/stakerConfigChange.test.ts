@@ -27,14 +27,18 @@ describe("daemons > dockerNetworkConfigs > staker configuration change", () => {
     path: process.env.PATH,
     repoDir: params.REPO_DIR,
     listContainers: docker.listContainers,
-    getNetwork: docker.getNetwork,
-    fetch: globalThis.fetch
+    getContainer: docker.getContainer,
+    getNetwork: docker.getNetwork
   };
   let reconnectDocker: () => void;
   let testDir: string;
   let selection: Record<string, unknown>;
   /** Called once, when the containers are listed */
-  let onListContainers: () => void;
+  let onListContainers: () => void | Promise<void>;
+  /** Called once, when a container is inspected */
+  let onInspect: () => void;
+  /** Containers that the daemon has connected to the staker network */
+  let connected: string[];
   let execution: Execution;
   let consensus: Consensus;
   let signer: Signer;
@@ -94,6 +98,8 @@ ${services.map((name) => `  ${name}:\n    image: ${name}.${dnpName}:10.0.0\n    
     params.REPO_DIR = testDir;
     selection = {};
     onListContainers = () => {};
+    onInspect = () => {};
+    connected = [];
 
     execution = new Execution(dappnodeInstaller);
     consensus = new Consensus(dappnodeInstaller);
@@ -124,7 +130,7 @@ esac
     docker.listContainers = (async () => {
       const callback = onListContainers;
       onListContainers = () => {};
-      callback();
+      await callback();
       const dnpNames = fs.readdirSync(testDir).filter((name) => fs.existsSync(getStatePath(name)));
       return dnpNames.flatMap((dnpName) =>
         Object.keys(ComposeEditor.readFrom(ComposeEditor.getComposePath(dnpName, false)).services).map((service) => ({
@@ -140,34 +146,46 @@ esac
         }))
       );
     }) as unknown as typeof docker.listContainers;
-    docker.getNetwork = (() => ({ inspect: async () => ({}) })) as unknown as typeof docker.getNetwork;
-    globalThis.fetch = async () => new Response(null, { status: 404 });
+    docker.getContainer = (() => ({
+      inspect: async () => {
+        const callback = onInspect;
+        onInspect = () => {};
+        callback();
+        return { NetworkSettings: { Networks: {} } };
+      }
+    })) as unknown as typeof docker.getContainer;
+    docker.getNetwork = ((networkName: string) => ({
+      inspect: async () => ({}),
+      connect: async ({ Container }: { Container: string }) => {
+        if (networkName === stakerNetworkName) connected.push(Container);
+      }
+    })) as unknown as typeof docker.getNetwork;
   });
 
   afterEach(() => {
     process.env.PATH = original.path;
     params.REPO_DIR = original.repoDir;
     docker.listContainers = original.listContainers;
+    docker.getContainer = original.getContainer;
     docker.getNetwork = original.getNetwork;
     reconnectDocker();
-    globalThis.fetch = original.fetch;
     fs.rmSync(testDir, { recursive: true, force: true });
   });
 
-  it("Does not start the previous client while the new one is being installed", async () => {
+  it("Does not connect the previous client while the new one is being installed", async () => {
     installPackage(geth, ["geth"], "created");
     selection["execution-hoodi"] = geth;
 
     await changeStakerConfig(repair);
 
     expect(getCommands()).to.deep.equal([]);
-    expect(getState(geth)).to.equal("created");
+    expect(connected).to.deep.equal([]);
     expect(hasStakerNetwork(geth)).to.equal(false);
   });
 
   it("Repairs every network except the one that is being changed", async () => {
     const repaired: Network[] = [];
-    execution.persistSelectedExecutionIfInstalled = async (name) => {
+    execution.repairSelectedExecutionNetworks = async (name) => {
       repaired.push(name);
     };
 
@@ -186,6 +204,7 @@ esac
     await repair();
 
     expect(hasStakerNetwork(geth)).to.equal(true);
+    expect(connected).to.deep.equal([`DAppNodePackage-geth.${geth}`]);
   });
 
   it("Keeps the selection of a client that is being installed again", async () => {
@@ -204,7 +223,7 @@ esac
     selection["execution-hoodi"] = geth;
 
     await Promise.all([
-      execution.persistSelectedExecutionIfInstalled(network).catch(() => {}),
+      execution.repairSelectedExecutionNetworks(network).catch(() => {}),
       changeStakerConfig(() => execution.setNewExecution(network, reth))
     ]);
 
@@ -218,35 +237,24 @@ esac
     installPackage(lodestar, ["beacon-chain", "validator"], "created");
     selection["consensus-hoodi"] = teku;
 
-    // The backup node is requested after the selection is read, and may take long to answer
-    let answer: (response: Response) => void = () => {};
-    let onRequest: () => void = () => {};
-    const requested = new Promise<void>((resolve) => (onRequest = resolve));
-    globalThis.fetch = () => {
-      onRequest();
-      return new Promise((resolve) => (answer = resolve));
-    };
-    const repaired = consensus.persistSelectedConsensusIfInstalled(network);
-    await requested;
+    // The containers are listed after the selection is read, and that may take long
+    onListContainers = () => changeStakerConfig(() => consensus.setNewConsensus(network, lodestar));
+    await consensus.repairSelectedConsensusNetworks(network);
 
-    globalThis.fetch = async () => new Response(null, { status: 404 });
-    await changeStakerConfig(() => consensus.setNewConsensus(network, lodestar));
-    answer(new Response(null, { status: 404 }));
-    await repaired;
-
+    expect(connected).to.deep.equal([]);
     expect(selection["consensus-hoodi"]).to.equal(lodestar);
     expect([getState(teku), getState(lodestar)]).to.deep.equal(["created", "running"]);
     expect([hasStakerNetwork(teku), hasStakerNetwork(lodestar)]).to.deep.equal([false, true]);
   });
 
-  it("Does not start the signer if the change starts while its containers are listed", async () => {
+  it("Does not connect the signer if the change starts while its containers are listed", async () => {
     installPackage(signerName, ["web3signer"], "running");
     let onChangeEnd = (): void => {};
     onListContainers = () => (onChangeEnd = flagStakerConfigChange(network));
 
-    await signer.persistSignerIfInstalledAndRunning(network).finally(() => onChangeEnd());
+    await signer.repairSignerNetworks(network).finally(() => onChangeEnd());
 
-    expect(getCommands()).to.deep.equal([]);
+    expect(connected).to.deep.equal([]);
     expect(hasStakerNetwork(signerName)).to.equal(false);
   });
 
@@ -256,19 +264,21 @@ esac
     let onChangeEnd = (): void => {};
     onListContainers = () => (onChangeEnd = flagStakerConfigChange(network));
 
-    await mevBoost.persistMevBoostIfInstalledAndRunning(network).finally(() => onChangeEnd());
+    await mevBoost.repairMevBoostNetworks(network).finally(() => onChangeEnd());
 
     expect(selection["mev-boost-hoodi"]).to.equal(true);
   });
 
-  it("Leaves the previous client stopped if the change starts while the daemon is starting it", async () => {
-    installPackage(geth, ["geth"], "created");
+  it("Does not connect the previous client if the change starts while the daemon is connecting it", async () => {
+    installPackage(geth, ["geth"], "running");
     installPackage(reth, ["reth"], "created");
     selection["execution-hoodi"] = geth;
 
-    const repaired = execution.persistSelectedExecutionIfInstalled(network);
-    while (getCommands().length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
-    await Promise.all([repaired, changeStakerConfig(() => execution.setNewExecution(network, reth))]);
+    let changed: Promise<void> | undefined;
+    onInspect = () => (changed = changeStakerConfig(() => execution.setNewExecution(network, reth)));
+    await execution.repairSelectedExecutionNetworks(network);
+    expect(connected).to.deep.equal([]);
+    await changed;
 
     expect(selection["execution-hoodi"]).to.equal(reth);
     expect([getState(geth), getState(reth)]).to.deep.equal(["created", "running"]);

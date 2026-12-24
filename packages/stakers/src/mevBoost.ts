@@ -67,28 +67,28 @@ export class MevBoost extends StakerComponent {
     return relays;
   }
 
-  async persistMevBoostIfInstalledAndRunning(network: Network): Promise<void> {
+  /** Connects mev-boost to the staker network if it is running. It is selected only while it runs */
+  async repairMevBoostNetworks(network: Network): Promise<void> {
     const mevBoostDnpName = MevBoost.CompatibleMevBoost[network]?.dnpName;
 
     if (mevBoostDnpName) {
+      const isSelected = this.DbHandlers[network].get();
+      const isOutdated = (): boolean => this.isSelectionOutdated(network, isSelected, this.DbHandlers[network].get());
       const mevBoostDnp = await listPackageNoThrow({ dnpName: mevBoostDnpName });
       const isRunning = mevBoostDnp?.containers.some((container) => container.running);
-      if (this.isSelectionOutdated(network)) return;
 
       if (!isRunning) {
-        this.DbHandlers[network].set(false);
+        if (!isOutdated()) await this.DbHandlers[network].set(false);
         return;
       }
 
-      const userSettings = await this.getUserSettings(network, null);
-
-      await this.setStakerPkgConfig({
+      await this.repairStakerPkgNetworks({
         dnpName: mevBoostDnpName,
-        isInstalled: true,
-        userSettings
+        networks: await this.getNetworkSettings(network),
+        isOutdated
       });
 
-      await this.DbHandlers[network].set(true);
+      if (!isOutdated()) await this.DbHandlers[network].set(true);
     }
   }
 

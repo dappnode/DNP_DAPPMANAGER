@@ -84,30 +84,30 @@ export class Execution extends StakerComponent {
     });
   }
 
-  async persistSelectedExecutionIfInstalled(network: Network): Promise<void> {
+  /** Connects the selected client to the staker network, without starting it */
+  async repairSelectedExecutionNetworks(network: Network): Promise<void> {
     const currentExecutionDnpName = this.DbHandlers[network].get();
     if (currentExecutionDnpName) {
+      const isOutdated = (): boolean =>
+        this.isSelectionOutdated(network, currentExecutionDnpName, this.DbHandlers[network].get());
       const isInstalled = await this.isPackageInstalled(currentExecutionDnpName);
 
       if (!isInstalled) {
-        if (this.isSelectionOutdated(network, currentExecutionDnpName, this.DbHandlers[network].get())) return;
         // update status in db
-        this.DbHandlers[network].set(undefined);
+        if (!isOutdated()) await this.DbHandlers[network].set(undefined);
         return;
       }
 
-      const userSettings = await this.getUserSettings(network, currentExecutionDnpName);
+      const networks = await this.getNetworkSettings(network, currentExecutionDnpName);
 
-      const isHeldStopped = await this.isHeldStoppedByRestore(currentExecutionDnpName);
-      if (this.isSelectionOutdated(network, currentExecutionDnpName, this.DbHandlers[network].get())) return;
-
-      if (isHeldStopped) {
-        logs.info(`${currentExecutionDnpName} is held stopped by a full backup restore, not starting it`);
+      if (await this.isHeldStoppedByRestore(currentExecutionDnpName)) {
+        logs.info(`${currentExecutionDnpName} is held stopped by a full backup restore, not connecting it`);
       } else {
-        await this.setStakerPkgConfig({ dnpName: currentExecutionDnpName, isInstalled, userSettings });
+        await this.repairStakerPkgNetworks({ dnpName: currentExecutionDnpName, networks, isOutdated });
       }
 
-      await this.DbHandlers[network].set(currentExecutionDnpName);
+      // Updates the packages that use the selection
+      if (!isOutdated()) await this.DbHandlers[network].set(currentExecutionDnpName);
     }
   }
 
