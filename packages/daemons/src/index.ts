@@ -5,6 +5,7 @@ import { startDynDnsDaemon } from "./dyndns/index.js";
 import { startEthicalMetricsDaemon } from "./ethicalMetrics/index.js";
 import { startNatRenewalDaemon } from "./natRenewal/index.js";
 import { startStakerDaemon } from "./stakerConfig/index.js";
+import { startStakingClientsHealthDaemon } from "./stakingClientsHealth/index.js";
 import { startTelegramBotDaemon } from "./telegramBot/index.js";
 import { startBindDaemon } from "./bind/index.js";
 import { startInternetConnectionDaemon } from "./internetConnection/index.js";
@@ -26,7 +27,7 @@ export function startDaemons(
   signal: AbortSignal
 ): void {
   // Increase the max listeners for AbortSignal. default is 10
-  setMaxListeners(12, signal);
+  setMaxListeners(13, signal);
 
   startAutoUpdatesDaemon(dappnodeInstaller, signal);
   startDiskUsageDaemon(signal);
@@ -40,6 +41,7 @@ export function startDaemons(
   if (!params.DISABLE_HOST_SCRIPTS) startHostRebootDaemon(signal);
   startRepositoryHealthDaemon(signal);
   startDockerNetworkConfigsDaemon(signal, execution, consensus, signer, mevBoost);
+  startStakingClientsHealthDaemon(signal, execution, consensus, signer);
 }
 
 export { startAvahiDaemon } from "./avahi/index.js";

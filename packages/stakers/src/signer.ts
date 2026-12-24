@@ -52,6 +52,10 @@ export class Signer extends StakerComponent {
     super(dappnodeInstaller);
   }
 
+  getSignerDnpName(network: Network): string {
+    return Signer.CompatibleSigners[network].dnpName;
+  }
+
   async getAllSigners(network: Network): Promise<StakerItem[]> {
     return await super.getAll({
       dnpNames: [Signer.CompatibleSigners[network].dnpName],

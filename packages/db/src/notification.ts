@@ -4,6 +4,7 @@ import { PackageNotificationDb, PackageNotification } from "@dappnode/types";
 
 const NOTIFICATION = "notification";
 const NOTIFICATION_LAST_EMITTED_VERSION = "notification-last-emitted-version";
+const STAKING_CLIENTS_DOWN_ALERTED = "staking-clients-down-alerted";
 
 export const notification = dbCache.indexedByKey<PackageNotificationDb, string>({
   rootKey: NOTIFICATION,
@@ -26,3 +27,9 @@ export const notificationLastEmitVersion = dbCache.indexedByKey<string, string>(
   getKey: (dnpName) => stripDots(dnpName),
   validate: (dnpName, lastEmittedVersion) => Boolean(dnpName) && typeof lastEmittedVersion === "string"
 });
+
+/**
+ * dnpNames of the staking clients the user was told are down, and not yet that
+ * they are back. Stored so a dappmanager restart does not repeat the alert
+ */
+export const stakingClientsDownAlerted = dbCache.staticKey<string[]>(STAKING_CLIENTS_DOWN_ALERTED, []);

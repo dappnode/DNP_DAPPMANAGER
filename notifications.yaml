@@ -4,3 +4,8 @@ customEndpoints:
     correlationId: "dappmanager-update-pkg"
     description: "This endpoint notifies users about available package updates."
     enabled: true
+  - name: "Staking client down"
+    isBanner: true
+    correlationId: "dappmanager-staking-client-down"
+    description: "This endpoint notifies users when a client selected for staking or the signer is not running, and when it is back."
+    enabled: true
