@@ -100,7 +100,8 @@ protected async getAll({
     await this.setStakerPkgConfig({
       dnpName: newStakerDnpName,
       isInstalled: Boolean(await listPackageNoThrow({ dnpName: newStakerDnpName })),
-      userSettings
+      userSettings,
+      waitIfBusy: true
     });
   }
 
@@ -141,18 +142,23 @@ protected async getAll({
    * - connects the staker pkg to the staker network
    * - adds the staker network to the docker-compose file
    * - starts the staker pkg
+   *
+   * @param waitIfBusy Only for user requests. The periodic calls must not wait for an operation in
+   * progress: it may be the one that stops the pkg because the user selects another client
    */
   protected async setStakerPkgConfig({
     dnpName,
     isInstalled,
-    userSettings
+    userSettings,
+    waitIfBusy = false
   }: {
     dnpName: string;
     isInstalled: boolean;
     userSettings: UserSettings;
+    waitIfBusy?: boolean;
   }): Promise<void> {
     if (isInstalled) {
-      await this.setInstalledStakerPkgConfig({ dnpName, userSettings });
+      await this.setInstalledStakerPkgConfig({ dnpName, userSettings, waitIfBusy });
     } else {
       await packageInstall(this.dappnodeInstaller, {
         name: dnpName,
@@ -163,10 +169,12 @@ protected async getAll({
 
   private async setInstalledStakerPkgConfig({
     dnpName,
-    userSettings
+    userSettings,
+    waitIfBusy
   }: {
     dnpName: string;
     userSettings: UserSettings;
+    waitIfBusy: boolean;
   }): Promise<void> {
     if (userSettings) {
       const composeEditor = new ComposeFileEditor(dnpName, false);
@@ -179,7 +187,8 @@ protected async getAll({
     // start all containers
     await dockerComposeUpPackage({
       composeArgs: { dnpName },
-      upAll: true
+      upAll: true,
+      waitIfBusy
       // dockerComposeUpOptions: { noRecreate: true }
     });
   }

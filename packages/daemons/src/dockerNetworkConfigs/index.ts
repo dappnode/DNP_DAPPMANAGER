@@ -1,7 +1,7 @@
 import { logs } from "@dappnode/logger";
 import { createDockerNetwork } from "./createDockerNetwork.js";
 import { packagesGet } from "@dappnode/installer";
-import { dockerComposeUpPackage } from "@dappnode/dockerapi";
+import { ComposeBusyError, dockerComposeUpPackage } from "@dappnode/dockerapi";
 import { writeDockerNetworkConfig } from "./writeDockerNetworkConfig.js";
 import { params } from "@dappnode/params";
 import { connectPkgContainers } from "./connectPkgContainers.js";
@@ -93,10 +93,12 @@ async function ensureDockerNetworkConfig({
         await dockerComposeUpPackage({
           composeArgs: { dnpName: pkg.dnpName },
           upAll: false,
-          dockerComposeUpOptions: { noRecreate: true }
-        }).catch((error) =>
-          logs.error(`Failed to run docker compose up --no-recreate for package ${pkg.dnpName}: ${error.message}`)
-        );
+          dockerComposeUpOptions: { noRecreate: true },
+          waitIfBusy: false // the next run will do it
+        }).catch((error) => {
+          if (error instanceof ComposeBusyError) logs.info(`Skipping docker compose up: ${error.message}`);
+          else logs.error(`Failed to run docker compose up --no-recreate for package ${pkg.dnpName}: ${error.message}`);
+        });
 
       // 4. connect container to the network
       await connectPkgContainers({ pkg, networkName, dappmanagerIp, bindIp });

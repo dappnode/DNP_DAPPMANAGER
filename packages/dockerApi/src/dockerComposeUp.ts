@@ -2,14 +2,12 @@ import fs from "fs";
 import { params } from "@dappnode/params";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
 import { dockerComposeDown, dockerComposeUp, DockerComposeUpOptions } from "./compose/index.js";
+import { withComposeLock } from "./composeLock.js";
 import { listPackageNoThrow } from "./list/index.js";
 import { getDockerTimeoutMax } from "./utils.js";
 import { logs } from "@dappnode/logger";
 import { ContainersStatus, InstalledPackageData, PackageContainer } from "@dappnode/types";
 import { getDockerComposePathSmart } from "@dappnode/utils";
-
-// In-process lock map to prevent concurrent compose up calls per composePath
-const composeUpLocks = new Map<string, Promise<void>>();
 
 interface ComposeUpArgs {
   dnpName: string;
@@ -20,18 +18,24 @@ interface ComposeUpArgs {
  * docker-compose up but it also
  * - Uses a custom timeout defined by the package developer
  * - Prevents starting stoped containers if any
- * - Prevents concurrent calls for the same composePath
+ * - Prevents concurrent calls for the same composePath: waits for the one in progress
+ *
+ * @param containersStatus Services to start. Pass a function to read it once no other call is in
+ * progress: while a call runs, a container that is being recreated looks like a stopped one
+ * @param waitIfBusy If false, throws instead of waiting if there is a call in progress
  */
 export async function dockerComposeUpPackage({
   composeArgs,
   upAll,
-  containersStatus,
-  dockerComposeUpOptions
+  containersStatus: containersStatusArg,
+  dockerComposeUpOptions,
+  waitIfBusy
 }: {
   composeArgs: ComposeUpArgs;
   upAll: boolean;
-  containersStatus?: ContainersStatus;
+  containersStatus?: ContainersStatus | (() => Promise<ContainersStatus>);
   dockerComposeUpOptions?: DockerComposeUpOptions;
+  waitIfBusy?: boolean;
 }): Promise<void> {
   if (!composeArgs.composePath) composeArgs.composePath = getDockerComposePathSmart(composeArgs.dnpName);
   const { dnpName, composePath } = composeArgs;
@@ -39,13 +43,10 @@ export async function dockerComposeUpPackage({
     throw Error(`No docker-compose found for ${dnpName} at ${composePath}`);
   }
 
-  // In-process lock: prevent concurrent up for the same composePath
-  if (composeUpLocks.has(composePath)) {
-    logs.warn(`dockerComposeUpPackage: composePath ${composePath} is already being processed. Skipping concurrent call.`);
-    throw new Error(`dockerComposeUpPackage: composePath ${composePath} is already being processed.`);
-  }
+  const up = async (): Promise<void> => {
+    const containersStatus =
+      typeof containersStatusArg === "function" ? await containersStatusArg() : containersStatusArg;
 
-  const upPromise = (async () => {
     // TODO: restartDappmanagerPatch should be placed here. Its not placed in this module
     // because it adds a lot of complexity to create a new module for it.
 
@@ -102,14 +103,9 @@ export async function dockerComposeUpPackage({
         throw e;
       }
     }
-  })();
+  };
 
-  composeUpLocks.set(composePath, upPromise);
-  try {
-    await upPromise;
-  } finally {
-    composeUpLocks.delete(composePath);
-  }
+  await withComposeLock(composePath, up, { waitIfBusy });
 }
 
 function readComposeServiceNames(composePath: string): string[] {

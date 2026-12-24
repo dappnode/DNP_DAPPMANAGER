@@ -1,5 +1,6 @@
 export * from "./getDockerImageManifest.js";
 export * from "./compose/index.js";
+export * from "./composeLock.js";
 export * from "./dockerComposeUp.js";
 export * from "./getContainersAndVolumesToRemove.js";
 export * from "./volumesData.js";
