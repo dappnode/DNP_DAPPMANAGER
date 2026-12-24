@@ -5,11 +5,13 @@ import os from "os";
 import path from "path";
 import { docker } from "../../src/api/docker.js";
 import { dockerComposeUpPackage } from "../../src/dockerComposeUp.js";
+import { disconnectDocker } from "../disconnectDocker.js";
 
 describe("dockerComposeUpPackage", () => {
   const dnpName = "geth.dnp.dappnode.eth";
   const originalPath = process.env.PATH;
   const originalListContainers = docker.listContainers;
+  let reconnectDocker: () => void;
   let testDir: string;
   let composePath: string;
 
@@ -36,12 +38,14 @@ services:
       { mode: 0o755 }
     );
     process.env.PATH = `${testDir}:${originalPath}`;
+    reconnectDocker = disconnectDocker(docker);
     docker.listContainers = (async () => []) as typeof docker.listContainers;
   });
 
   afterEach(() => {
     process.env.PATH = originalPath;
     docker.listContainers = originalListContainers;
+    reconnectDocker();
     fs.rmSync(testDir, { recursive: true, force: true });
   });
 
@@ -86,5 +90,90 @@ services:
 
     expect(error?.message).to.include("is in progress");
     expect(getCommands()).to.deep.equal(["compose up --detach", "end"]);
+  });
+
+  describe("editCompose", () => {
+    const addLine = (line: string): void => fs.appendFileSync(composePath, `# ${line}\n`);
+    /** Fake docker command that fails if the compose file includes "bad" */
+    const failIfBad = (onFail = ""): void =>
+      fs.writeFileSync(
+        path.join(testDir, "docker"),
+        `#!/bin/sh\necho "$@" >> ${testDir}/commands\nsleep 0.1\nif grep -q bad ${composePath}; then ${onFail} echo "up failed" >&2; exit 1; fi\n`
+      );
+
+    it("Puts the previous compose back and starts the same services if the up fails", async () => {
+      failIfBad();
+      const previousCompose = fs.readFileSync(composePath, "utf8");
+      let statusReads = 0;
+      const error = await dockerComposeUpPackage({
+        composeArgs: { dnpName, composePath },
+        upAll: false,
+        // The failed up leaves the container created
+        containersStatus: async () => ({
+          geth: { targetStatus: statusReads++ ? "stopped" : "running", dockerTimeout: undefined }
+        }),
+        editCompose: () => addLine("bad")
+      }).catch((e) => e);
+
+      expect(error?.message).to.match(/up failed\. Reverted the change$/);
+      expect(fs.readFileSync(composePath, "utf8")).to.equal(previousCompose);
+      expect(getCommands()).to.deep.equal(["compose up --detach", "compose up --detach"]);
+    });
+
+    it("Tells that the package could not be started again if the up fails also with the previous compose", async () => {
+      fs.writeFileSync(path.join(testDir, "docker"), `#!/bin/sh\necho "up failed" >&2; exit 1\n`);
+      const previousCompose = fs.readFileSync(composePath, "utf8");
+      const error = await dockerComposeUpPackage({
+        composeArgs: { dnpName, composePath },
+        upAll: true,
+        editCompose: () => addLine("bad")
+      }).catch((e) => e);
+
+      expect(error?.message).to.match(/up failed\. Reverted the change, but the package could not be started again/);
+      expect(fs.readFileSync(composePath, "utf8")).to.equal(previousCompose);
+    });
+
+    it("Does not start a stopped service after putting the previous compose back", async () => {
+      failIfBad();
+      await dockerComposeUpPackage({
+        composeArgs: { dnpName, composePath },
+        upAll: false,
+        containersStatus: async () => ({ geth: { targetStatus: "stopped", dockerTimeout: undefined } }),
+        editCompose: () => addLine("bad")
+      }).catch(() => {});
+
+      expect(getCommands()).to.deep.equal(["compose up --no-start", "compose up --no-start"]);
+    });
+
+    it("Edits the compose once the call in progress has ended, also if that one fails", async () => {
+      failIfBad();
+      const previousCompose = fs.readFileSync(composePath, "utf8");
+      const [first, second] = await Promise.allSettled(
+        ["bad", "good"].map((line) =>
+          dockerComposeUpPackage({
+            composeArgs: { dnpName, composePath },
+            upAll: true,
+            editCompose: () => addLine(line)
+          })
+        )
+      );
+
+      expect([first.status, second.status]).to.deep.equal(["rejected", "fulfilled"]);
+      expect(fs.readFileSync(composePath, "utf8")).to.equal(`${previousCompose}# good\n`);
+    });
+
+    it("Does not undo the change of another writer", async () => {
+      failIfBad(`echo "# other" >> ${composePath};`);
+      const previousCompose = fs.readFileSync(composePath, "utf8");
+      const error = await dockerComposeUpPackage({
+        composeArgs: { dnpName, composePath },
+        upAll: true,
+        editCompose: () => addLine("bad")
+      }).catch((e) => e);
+
+      expect(error?.message).to.include("up failed").and.not.include("Reverted");
+      expect(fs.readFileSync(composePath, "utf8")).to.equal(`${previousCompose}# bad\n# other\n`);
+      expect(getCommands()).to.deep.equal(["compose up --detach"]);
+    });
   });
 });
