@@ -7,7 +7,7 @@ import { InstalledPackageDataApiReturn } from "@dappnode/types";
 import { params } from "@dappnode/params";
 import { ComposeEditor } from "@dappnode/dockercompose";
 import { mockContainer } from "../testUtils.js";
-import { setBindAndDappmanagerFirst } from "../../src/dockerNetworkConfigs/index.js";
+import { setBindAndDappmanagerFirst, shouldEnsureContainers } from "../../src/dockerNetworkConfigs/index.js";
 import { writeDockerNetworkConfig } from "../../src/dockerNetworkConfigs/writeDockerNetworkConfig.js";
 
 function mockPackage(dnpName: string): InstalledPackageDataApiReturn {
@@ -35,6 +35,18 @@ describe("daemons > dockerNetworkConfigs", () => {
         "geth.dnp.dappnode.eth",
         "https.dnp.dappnode.eth"
       ]);
+    });
+  });
+
+  describe("shouldEnsureContainers", () => {
+    it("Does not run the dappmanager nor the core package", () => {
+      expect(shouldEnsureContainers(params.dappmanagerDnpName)).to.equal(false);
+      expect(shouldEnsureContainers(params.coreDnpName)).to.equal(false);
+    });
+
+    it("Runs the other packages", () => {
+      expect(shouldEnsureContainers(params.bindDnpName)).to.equal(true);
+      expect(shouldEnsureContainers("geth.dnp.dappnode.eth")).to.equal(true);
     });
   });
 

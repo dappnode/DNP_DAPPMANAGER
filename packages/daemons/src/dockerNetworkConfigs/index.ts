@@ -89,7 +89,7 @@ async function ensureDockerNetworkConfig({
         networkName
       });
       // 3. compose up --no-recreate
-      if (pkg.dnpName !== params.dappmanagerDnpName)
+      if (shouldEnsureContainers(pkg.dnpName))
         await dockerComposeUpPackage({
           composeArgs: { dnpName: pkg.dnpName },
           upAll: false,
@@ -106,6 +106,16 @@ async function ensureDockerNetworkConfig({
       continue;
     }
   }
+}
+
+/**
+ * Whether to run `docker compose up` to create the missing containers of a package.
+ * - The dappmanager must not recreate its own container
+ * - The core package is always started by `dockerComposeUpPackage`, and runs its
+ *   host scripts each time. It must only run when it's installed or updated
+ */
+export function shouldEnsureContainers(dnpName: string): boolean {
+  return dnpName !== params.dappmanagerDnpName && dnpName !== params.coreDnpName;
 }
 
 /**
