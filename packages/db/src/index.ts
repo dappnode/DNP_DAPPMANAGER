@@ -1,4 +1,6 @@
 export * from "./autoUpdateSettings.js";
+export * from "./backupsInProgress.js";
+export * from "./changeCompose.js";
 export * from "./coreUpdate.js";
 export * from "./counterViews.js";
 export * from "./dyndns.js";
@@ -13,6 +15,7 @@ export * from "./notification.js";
 export * from "./optimismConfig.js";
 export * from "./package.js";
 export * from "./pendingStarts.js";
+export * from "./readServicesToStart.js";
 export * from "./releaseKeys.js";
 export * from "./servicesToStart.js";
 export * from "./stakerConfig.js";

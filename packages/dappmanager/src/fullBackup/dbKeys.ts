@@ -80,6 +80,7 @@ export const mainDbExcludedKeys: Record<string, string> = {
   "imported-installation-staticIp": "describes the host installation",
   "full-backup-restore-held-stopped": "state of a restore on this node",
   "pending-starts": "operations in progress on this node",
+  "backups-in-progress": "operations in progress on this node",
   "full-backup-last-downloaded-at": "when a backup was downloaded from this node",
   "fullnode-domain-target": "legacy, unused",
   "ethical-metrics-mail": "legacy, migrated into notifications",

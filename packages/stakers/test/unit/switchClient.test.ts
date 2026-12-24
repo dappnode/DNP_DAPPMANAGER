@@ -2,8 +2,8 @@ import "mocha";
 import { expect } from "chai";
 import * as db from "@dappnode/db";
 import { params } from "@dappnode/params";
-import { ConsensusClientHoodi, ExecutionClientHoodi, Network } from "@dappnode/types";
-import { Consensus, Execution, flagStakerConfigChange } from "../../src/index.js";
+import { ConsensusClientHoodi, ExecutionClientHoodi, Network, SignerHoodi } from "@dappnode/types";
+import { Consensus, Execution, Signer, flagStakerConfigChange } from "../../src/index.js";
 import { FakeNode, setInterrupted } from "../testUtils.js";
 
 describe("stakers > client switch", () => {
@@ -11,6 +11,7 @@ describe("stakers > client switch", () => {
   const stakerNetwork = params.DOCKER_STAKER_NETWORKS[network];
   const teku = ConsensusClientHoodi.Teku;
   const lighthouse = ConsensusClientHoodi.Lighthouse;
+  const web3signer = SignerHoodi.Web3signer;
   const nimbus = ConsensusClientHoodi.Nimbus;
   let node: FakeNode;
   let consensus: Consensus;
@@ -133,6 +134,14 @@ describe("stakers > client switch", () => {
     expect(node.states(teku)).to.deep.equal({ "beacon-chain": "running", validator: "running" });
   });
 
+  it("Does not start later a signer that is deselected", async () => {
+    node.addPackage(web3signer, { web3signer: "created" });
+    db.pendingStarts.set(web3signer, { services: ["web3signer"], reason: "install" });
+
+    await new Signer(node.dappnodeInstaller).setNewSigner(network, null);
+    expect(db.pendingStarts.get(web3signer)).to.equal(undefined);
+  });
+
   it("Goes back to the previous client without starting it if the disk is full since the change began", async () => {
     node.addPackage(teku, { "beacon-chain": "running", validator: "running" });
     // During the download
@@ -227,6 +236,13 @@ describe("stakers > client switch", () => {
       expect(() => flagStakerConfigChange(network)).to.throw("already being changed");
       await undone;
       flagStakerConfigChange(network)();
+    });
+
+    it("Does nothing if the client was not being replaced", async () => {
+      setInterrupted({ [teku]: { services: ["beacon-chain", "validator"], reason: "install" } });
+      await consensus.undoInterruptedSwitch(network);
+
+      expect(node.commands()).to.deep.equal([]);
     });
 
     it("Does nothing if the new client is already the selected one", async () => {

@@ -1,4 +1,5 @@
 import { logs } from "@dappnode/logger";
+import { params } from "@dappnode/params";
 import { PendingStart, pendingStarts } from "./pendingStarts.js";
 
 /** What `forgetServicesToStart` forgot of a package */
@@ -83,4 +84,24 @@ export async function withForgottenServicesToStart<T>(dnpName: string, startOrSt
   } finally {
     forgetServicesToStart(dnpName);
   }
+}
+
+/**
+ * Records the services that an operation has to start, see `pendingStarts`. Core and dappmanager are left
+ * out: their updates have their own way to continue after a restart, see `restartDappmanagerPatch`
+ *
+ * @param forgetMark Taken before reading which services run
+ * @returns false if nothing is recorded, also because the package must stay as it is since then, or because
+ * of `pendingStarts.getLeftOver`
+ */
+export function recordPendingStart(
+  dnpName: string,
+  { services, reason }: Pick<PendingStart, "services" | "reason">,
+  forgetMark: number
+): boolean {
+  if (dnpName === params.coreDnpName || dnpName === params.dappmanagerDnpName) return false;
+  if (services.length === 0 || isForgottenSince(dnpName, forgetMark)) return false;
+  if (!pendingStarts.getLeftOver(dnpName, reason)) return false;
+  pendingStarts.set(dnpName, { services, reason });
+  return true;
 }

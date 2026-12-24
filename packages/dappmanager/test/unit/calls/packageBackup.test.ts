@@ -1,6 +1,7 @@
 import "mocha";
 import { expect } from "chai";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import sinon from "sinon";
 import tar from "tar-stream";
@@ -99,6 +100,64 @@ describe("calls / backupGet and backupRestore", () => {
     expect(failedItems).to.deep.equal([]);
     uploadBackup(fileId);
     expect((await backupRestore({ dnpName, backup, fileId })).failedItems).to.deep.equal([]);
+  });
+
+  it("starts a validator later if the dappmanager restarts during its backup", async () => {
+    // Docker compose changes the state of the container, and copies the main db
+    const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "package-backup-"));
+    const statePath = path.join(testDir, "state");
+    fs.writeFileSync(statePath, "running");
+    fs.writeFileSync(
+      path.join(testDir, "docker"),
+      `#!/bin/sh\ncp ${params.DB_MAIN_PATH} ${testDir}/db-$4\n[ $4 = stop ] && echo exited > ${statePath} || echo running > ${statePath}\n`,
+      { mode: 0o755 }
+    );
+    const [container] = await docker.listContainers();
+    (docker.listContainers as sinon.SinonStub).callsFake(async () => [
+      { ...container, State: fs.readFileSync(statePath, "utf8").trim() }
+    ]);
+    const originalPath = process.env.PATH;
+    process.env.PATH = `${testDir}:${originalPath}`;
+    try {
+      await backupGet({ dnpName, backup: [{ name: "slashing-protection", path: "/data/config.json" }] });
+      const recorded = JSON.parse(fs.readFileSync(path.join(testDir, "db-stop"), "utf8"))["pending-starts"][dnpName];
+      expect(recorded).to.deep.include({ services: [dnpName], reason: "backup" });
+      expect(fs.readFileSync(statePath, "utf8").trim()).to.equal("running");
+      expect(db.pendingStarts.get(dnpName)).to.equal(undefined);
+    } finally {
+      process.env.PATH = originalPath;
+      fs.rmSync(testDir, { recursive: true, force: true });
+    }
+  });
+
+  it("records the package to tell the user if the dappmanager restarts during its restore", async () => {
+    const getRecorded = (): unknown[] => Object.values(db.readMainDbRaw()["backups-in-progress"] ?? {});
+    const { fileId } = await backupGet({ dnpName, backup });
+    const { putArchive, ...container } = docker.getContainer("");
+    let recorded: unknown[] = [];
+    (docker.getContainer as sinon.SinonStub).returns({
+      ...container,
+      putArchive: async (stream: NodeJS.ReadableStream) => {
+        recorded = getRecorded();
+        return await putArchive(stream, { path: "" });
+      }
+    });
+    uploadBackup(fileId);
+    await backupRestore({ dnpName, backup, fileId });
+    expect(recorded).to.have.length(1);
+    expect(recorded[0]).to.deep.include({ type: "restore", dnpNames: [dnpName], isValidator: true });
+    expect(getRecorded()).to.deep.equal([]);
+
+    // Also if it fails
+    const { fileId: otherFileId } = await backupGet({ dnpName, backup });
+    uploadBackup(otherFileId);
+    const error = await backupRestore({
+      dnpName,
+      backup: [{ name: "other", path: "/data/other" }],
+      fileId: otherFileId
+    }).catch((e) => e);
+    expect(error?.message).to.include("Could not unbackup any item");
+    expect(getRecorded()).to.deep.equal([]);
   });
 
   it("still fails if no item could be copied", async () => {

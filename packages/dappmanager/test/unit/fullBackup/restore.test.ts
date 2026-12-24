@@ -675,6 +675,19 @@ describe("fullBackup / restore", () => {
     });
   });
 
+  it("starts a package that the update leaves stopped, as after an interrupted update", async () => {
+    const { deps, calls } = fakeNode([installedPkg(multiStateless, "0.9.0", false)]);
+    deps.installPackage = async ({ dnpName, version }) => {
+      calls.push(`install ${dnpName}@${version}`);
+    };
+    db.clearMainDb();
+    fs.rmSync(getRestoreDir(), { recursive: true, force: true });
+    const filePath = await createMultiServiceBackupFile();
+    await startRestore({ filePath, password, mode: "clone", confirmValidatorsOff: true, deps });
+    await waitForRestoreJob();
+    expect(calls).to.include.members([`install ${multiStateless}@1.0.0`, `start ${multiStateless}`]);
+  });
+
   it("does not select other clients while the staker configuration is being changed", async () => {
     const { deps, calls } = fakeNode([]);
     const onChangeEnd = flagStakerConfigChange(Network.Gnosis);

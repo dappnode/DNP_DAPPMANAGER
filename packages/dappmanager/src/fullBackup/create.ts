@@ -144,6 +144,8 @@ interface StageContext {
   skipValidatorData: boolean;
   stoppedValidators: string[];
   skippedValidators: string[];
+  /** To call at the end of a backup that moves validators. See `db.backupsInProgress` */
+  onBackupEnd?: () => void;
   /** How to start again the validators this backup left stopped, if it fails */
   restartOnFailure: { dnpName: string; restart: RestartPackage }[];
   /** Web3Signer packages whose keys were deleted, to put them back if the backup fails */
@@ -396,9 +398,12 @@ async function checkWeb3signersCanExport(ctx: StageContext, packages: InstalledP
   }
 }
 
-/** When moving, before anything is stopped: a validator must not be started by its update once its data is copied */
-function checkMovingValidators(ctx: StageContext, packages: InstalledPackageData[]): void {
-  if (!ctx.keepValidatorsStopped) return;
+/**
+ * When moving, before anything is stopped: a validator must not be started by its update once its data is copied
+ * @returns names of the validators
+ */
+function checkMovingValidators(ctx: StageContext, packages: InstalledPackageData[]): string[] {
+  if (!ctx.keepValidatorsStopped) return [];
   const validators = packages.filter((pkg) => {
     let manifest: Manifest | null = null;
     try {
@@ -410,7 +415,10 @@ function checkMovingValidators(ctx: StageContext, packages: InstalledPackageData
   });
   for (const { dnpName } of validators)
     if (packageInstallInProgress(dnpName))
-      throw Error(`${dnpName} is being installed or updated, nothing was changed. Try again once it ends`);
+      throw Error(
+        `${dnpName} is being installed or updated, nothing was changed. Try again once it ends. If it does not end, restart the dappmanager`
+      );
+  return validators.map(({ dnpName }) => dnpName);
 }
 
 /**
@@ -635,7 +643,7 @@ async function stageBackupItemsStopped(
   if (validator && canStopForBackup(pkg)) {
     ctx.progress.step = "stopping";
     try {
-      restart = await ctx.deps.stopForBackup(pkg, { keepStopped });
+      restart = await ctx.deps.stopForBackup(pkg, keepStopped ? { keepStopped } : { startIfInterrupted: true });
       stopped = true;
     } catch (e) {
       ctx.warnings.push(`${pkg.dnpName}: could not be stopped, its data was copied while running: ${e.message}`);
@@ -943,7 +951,9 @@ export async function writeFullBackup({
     const { warnings } = ctx;
     const installed = await deps.listPackages();
     await checkWeb3signersCanExport(ctx, installed);
-    checkMovingValidators(ctx, installed);
+    const validators = checkMovingValidators(ctx, installed);
+    if (validators.length > 0)
+      ctx.onBackupEnd = db.backupsInProgress.add({ type: "moving-backup", dnpNames: validators, isValidator: true });
     const dappmanagerFiles = stageDappmanagerFiles(staging);
     dappmanagerFiles.httpsMappings = await stageHttpsMappings(deps, staging, warnings);
 
@@ -1038,6 +1048,7 @@ export async function writeFullBackup({
     } else {
       fs.rmSync(staging.dir, { recursive: true, force: true });
     }
+    ctx.onBackupEnd?.();
     currentProgress = undefined;
     backupInProgress = false;
   }

@@ -17,7 +17,7 @@ import {
   MANIFEST_ARCHIVE_PATH
 } from "../../../src/fullBackup/create.js";
 import { createDecryptStream, EncryptOptions } from "../../../src/fullBackup/format.js";
-import { canStopForBackup, stopPackageForBackup } from "../../../src/fullBackup/packageStop.js";
+import { canStopForBackup, PackageStopOptions, stopPackageForBackup } from "../../../src/fullBackup/packageStop.js";
 
 const fast: EncryptOptions = { kdf: { log2N: 14, r: 8, p: 1 } };
 const password = "backup password 123";
@@ -303,6 +303,24 @@ describe("fullBackup / createFullBackup", () => {
     expect(manifest.packages[0].runningServices).to.deep.equal([dnpName, "retry"]);
   });
 
+  it("starts a validator after a dappmanager restart, unless it has to be left stopped", async () => {
+    writeManifest([{ name: "slashing-protection", path: "/data/keys" }]);
+    const options: (PackageStopOptions | undefined)[] = [];
+    for (const keepValidatorsStopped of [false, true])
+      await createFullBackup({
+        password,
+        keepValidatorsStopped,
+        encryptOptions: fast,
+        deps: recordingDeps([], {
+          stopForBackup: async (_pkg, stopOptions) => {
+            options.push(stopOptions);
+            return async () => undefined;
+          }
+        })
+      });
+    expect(options).to.deep.equal([{ startIfInterrupted: true }, { keepStopped: true }]);
+  });
+
   it("does not report a validator as stopped when it could not be stopped", async () => {
     writeManifest([{ name: "slashing-protection", path: "/data/keys" }]);
     const events: string[] = [];
@@ -361,6 +379,31 @@ describe("fullBackup / createFullBackup", () => {
       expect((e as Error).message).to.match(/Unsupported scrypt cost/);
     }
     expect(events).to.deep.equal([`stop ${dnpName}`, "copy /data/keys", `restart ${dnpName}`]);
+  });
+
+  it("records the validators to tell the user if the dappmanager restarts, only when moving", async () => {
+    writeManifest([{ name: "slashing-protection", path: "/data/keys" }]);
+    const getRecorded = (): unknown =>
+      Object.values((db.readMainDbRaw()["backups-in-progress"] ?? {}) as Record<string, db.BackupInProgress>).map(
+        ({ type, dnpNames }) => ({ type, dnpNames })
+      );
+    for (const keepValidatorsStopped of [false, true])
+      for (const isFailed of [false, true]) {
+        const recorded: unknown[] = [];
+        await createFullBackup({
+          password,
+          keepValidatorsStopped,
+          encryptOptions: isFailed ? { kdf: { log2N: 99, r: 8, p: 1 } } : fast,
+          deps: recordingDeps([], {
+            stopForBackup: async () => {
+              recorded.push(getRecorded());
+              return async () => undefined;
+            }
+          })
+        }).catch(() => undefined);
+        expect(recorded).to.deep.equal([keepValidatorsStopped ? [{ type: "moving-backup", dnpNames: [dnpName] }] : []]);
+        expect(getRecorded()).to.deep.equal([]);
+      }
   });
 
   describe("a validator that is stopped, and that the dappmanager has to start again", () => {
@@ -426,7 +469,9 @@ describe("fullBackup / createFullBackup", () => {
         deps: stoppedDeps
       }).catch((e) => e);
       flagPackagesAreNotInstalling([validators[1]]);
-      expect(error?.message).to.include(`${validators[1]} is being installed or updated`);
+      expect(error?.message)
+        .to.include(`${validators[1]} is being installed or updated`)
+        .and.include("restart the dappmanager");
       expect(recorded()).to.have.members(all);
     });
 

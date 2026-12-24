@@ -1,14 +1,9 @@
+import * as db from "@dappnode/db";
 import { eventBus } from "@dappnode/eventbus";
 import { params } from "@dappnode/params";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
 import { PortMapping } from "@dappnode/types";
-import {
-  COMPOSE_REVERTED,
-  COMPOSE_REVERTED_NOT_STARTED,
-  getContainersStatus,
-  dockerComposeUpPackage,
-  listPackage
-} from "@dappnode/dockerapi";
+import { COMPOSE_REVERTED, COMPOSE_REVERTED_NOT_STARTED, listPackage } from "@dappnode/dockerapi";
 import { packageInstalledHasPid } from "@dappnode/utils";
 
 /**
@@ -45,14 +40,10 @@ export async function packageSetPortMappings({
   };
 
   try {
-    await dockerComposeUpPackage({
-      composeArgs: { dnpName },
-      upAll: false,
-      containersStatus: () => getContainersStatus({ dnpName }),
+    await db.changeCompose({
+      dnpName,
       editCompose,
-      dockerComposeUpOptions: {
-        forceRecreate: packageInstalledHasPid(new ComposeFileEditor(dnp.dnpName, dnp.isCore).compose)
-      }
+      forceRecreate: packageInstalledHasPid(new ComposeFileEditor(dnp.dnpName, dnp.isCore).compose)
     });
   } catch (e) {
     if (e.message.toLowerCase().includes("port is already allocated")) {

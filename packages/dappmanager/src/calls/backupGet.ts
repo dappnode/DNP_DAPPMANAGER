@@ -49,7 +49,10 @@ export async function backupGet({
     // Stop validators while copying so they cannot sign between the last
     // write of their slashing protection and the copy
     const validator = isValidatorPackage({ dnpName, backup });
-    const restart = validator && canStopForBackup(dnp) ? await stopPackageForBackup(dnp) : null;
+    const restart =
+      validator && canStopForBackup(dnp)
+        ? await stopPackageForBackup(dnp, undefined, { startIfInterrupted: true })
+        : null;
     try {
       for (const { name, path: fromPath, service } of backup) {
         try {

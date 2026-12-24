@@ -141,6 +141,13 @@ export class Consensus extends StakerComponent {
     }
   }
 
+  /** Whether the change that was selecting it did not end, see `resumePendingStarts` */
+  async isUnselectedClient(dnpName: string): Promise<boolean> {
+    return await super.isClientUnselected(dnpName, Consensus.CompatibleConsensus, (network) =>
+      this.DbHandlers[network].get()
+    );
+  }
+
   /** Goes back to the selected client if a change of it did not end */
   async undoInterruptedSwitch(network: Network): Promise<void> {
     await super.undoInterruptedClientSwitch({
