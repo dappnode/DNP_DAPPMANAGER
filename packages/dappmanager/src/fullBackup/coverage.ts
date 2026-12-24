@@ -19,7 +19,7 @@ import { isWeb3signerPackage } from "./web3signer.js";
  * is not
  */
 const VALIDATOR_NAME_PATTERN =
-  /(^|[.-])(web3signer|lido-csm|obol|ssv|stakewise|rocketpool|stader|diva|charon)([.-]|$)/i;
+  /(^|[.-])(web3signer|lido-csm|obol|ssv|anchor|stakewise|rocketpool|stader|diva|charon)([.-]|$)/i;
 const VALIDATOR_ITEM_PATTERN = /keystore|validator|slashing/i;
 
 /**

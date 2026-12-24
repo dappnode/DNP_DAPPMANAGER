@@ -1,20 +1,36 @@
-import { dockerComposeUpPackage, listPackageNoThrow, listPackages } from "@dappnode/dockerapi";
-import { ComposeFileEditor } from "@dappnode/dockercompose";
-import { DappnodeInstaller, packageGetData, packageInstall } from "@dappnode/installer";
+import { dockerComposeUpPackage, dockerContainerInspect, listPackageNoThrow, listPackages } from "@dappnode/dockerapi";
+import { ComposeFileEditor, parseServiceNetworks } from "@dappnode/dockercompose";
+import { DappnodeInstaller, packageGetData, packageInstall, startPendingServices } from "@dappnode/installer";
 import { logs } from "@dappnode/logger";
-import { InstalledPackageData, StakerItem, UserSettings, Network } from "@dappnode/types";
-import { getIsInstalled, getIsUpdated, getIsRunning, fileToGatewayUrl } from "@dappnode/utils";
+import { InstalledPackageData, PackageContainer, StakerItem, UserSettings, Network } from "@dappnode/types";
+import {
+  getDockerComposePathSmart,
+  getIsInstalled,
+  getIsUpdated,
+  getIsRunning,
+  fileToGatewayUrl
+} from "@dappnode/utils";
+import fs from "fs";
+import { isEqual, uniq } from "lodash-es";
 import { lt } from "semver";
 import { params } from "@dappnode/params";
 import * as db from "@dappnode/db";
-import { isStakerConfigChanging } from "./configChange.js";
+import { assertNotBeingInstalled, flagStakerConfigChange, isStakerConfigChanging } from "./configChange.js";
 
-export class StakerComponent {
+/** Runs now, or comes back by itself: docker starts a `restarting` container again */
+function isActive(container: PackageContainer): boolean {
+  return container.running || container.state === "restarting";
+}
+
+export abstract class StakerComponent {
   protected dappnodeInstaller: DappnodeInstaller;
 
   constructor(dappnodeInstaller: DappnodeInstaller) {
     this.dappnodeInstaller = dappnodeInstaller;
   }
+
+  /** Networks and aliases of a client while it's the selected one of a network */
+  protected abstract getNetworkSettings(network: Network, dnpName: string): Promise<UserSettings["networks"]>;
 
 protected async getAll({
   dnpNames,
@@ -62,14 +78,14 @@ protected async getAll({
 
   protected async setNew({
     newStakerDnpName,
-    dockerNetworkName,
+    network,
     fullnodeAliases,
     compatibleClients,
     userSettings,
     prevClient
   }: {
     newStakerDnpName: string | null | undefined;
-    dockerNetworkName: string;
+    network: Network;
     fullnodeAliases: string[];
     compatibleClients:
       | {
@@ -80,6 +96,17 @@ protected async getAll({
     userSettings: UserSettings;
     prevClient?: string | null;
   }): Promise<void> {
+    // Before anything is changed
+    assertNotBeingInstalled([prevClient, newStakerDnpName]);
+    await this.stopOtherClients({
+      network,
+      fullnodeAliases,
+      dnpNames: (compatibleClients ?? [])
+        .map(({ dnpName }) => dnpName)
+        .filter((dnpName) => dnpName !== prevClient && dnpName !== newStakerDnpName),
+      replacedClient: prevClient
+    });
+
     if (!prevClient && !newStakerDnpName) {
       logs.info("no client selected, skipping");
       return;
@@ -89,21 +116,226 @@ protected async getAll({
       dnpName: prevClient || ""
     });
 
-    if (currentPkg) {
-      if (prevClient && compatibleClients)
-        this.ensureCompatibilityRequirements(prevClient, compatibleClients, currentPkg.version);
-      if (prevClient !== newStakerDnpName)
-        await this.unsetStakerPkgConfig({ pkg: currentPkg, dockerNetworkName, fullnodeAliases });
-    }
+    if (currentPkg && prevClient && compatibleClients)
+      this.ensureCompatibilityRequirements(prevClient, compatibleClients, currentPkg.version);
 
-    if (!newStakerDnpName) return;
-    // set staker config
+    if (currentPkg && prevClient && newStakerDnpName && prevClient !== newStakerDnpName) {
+      await this.switchClient({
+        prevPkg: currentPkg,
+        newClient: newStakerDnpName,
+        network,
+        fullnodeAliases,
+        userSettings
+      });
+    } else {
+      if (currentPkg && !newStakerDnpName) {
+        await this.unsetStakerPkgConfig({ pkg: currentPkg, network, fullnodeAliases });
+        db.forgetServicesToStart(currentPkg.dnpName);
+      }
+      if (newStakerDnpName) await this.setNewStakerPkgConfig(newStakerDnpName, userSettings);
+    }
+  }
+
+  /**
+   * Stops the clients that a change which did not end may have left running with the names of the
+   * selected one. Nothing else keeps track of them: they are not selected
+   *
+   * @param dnpNames All the clients, except the selected one and the new one
+   * @param replacedClient Selected one. The change that did not end was replacing it, if it's recorded
+   */
+  private async stopOtherClients({
+    network,
+    fullnodeAliases,
+    dnpNames,
+    replacedClient
+  }: {
+    network: Network;
+    fullnodeAliases: string[];
+    dnpNames: string[];
+    replacedClient: string | null | undefined;
+  }): Promise<void> {
+    const { newClient } = (replacedClient && db.pendingStarts.getInterrupted()[replacedClient]) || {};
+    const pkgs = await listPackages();
+    for (const dnpName of dnpNames) {
+      const pkg = pkgs.find((pkg) => pkg.dnpName === dnpName);
+      if (!pkg) this.removeStakerNamesOfNotInstalled({ dnpName, network, fullnodeAliases });
+      if (!pkg || (dnpName !== newClient && !(await this.hasStakerNames(network, pkg)))) continue;
+      logs.info(`Stopping ${dnpName}: it is not a selected client of ${network}`);
+      await this.stopClient({ dnpName, network, fullnodeAliases });
+    }
+  }
+
+  /**
+   * An install that fails leaves its compose file, and the next install of the package keeps the networks
+   * of that file. The user may install the client on its own, next to the selected one
+   */
+  private removeStakerNamesOfNotInstalled({
+    dnpName,
+    network,
+    fullnodeAliases
+  }: {
+    dnpName: string;
+    network: Network;
+    fullnodeAliases: string[];
+  }): void {
+    if (!fs.existsSync(getDockerComposePathSmart(dnpName))) return;
+    try {
+      this.removeStakerNetworkFromCompose(dnpName, params.DOCKER_STAKER_NETWORKS[network]);
+      this.removeFullnodeAliasFromDncoreNetwork(dnpName, fullnodeAliases);
+    } catch (e) {
+      // It must not prevent changing the clients
+      logs.error(`Error removing the names of ${network} from the compose file of ${dnpName}`, e);
+    }
+  }
+
+  /** Whether a client answers to the names of the selected client of a network, or will once it's started */
+  private async hasStakerNames(
+    network: Network,
+    { dnpName, containers }: Pick<InstalledPackageData, "dnpName" | "containers">
+  ): Promise<boolean> {
+    const stakerNetwork = params.DOCKER_STAKER_NETWORKS[network];
+    const { serviceNetworks = {} } = (await this.getNetworkSettings(network, dnpName)) ?? {};
+    const names = Object.values(serviceNetworks).flatMap(
+      (networks) => parseServiceNetworks(networks)[stakerNetwork]?.aliases ?? []
+    );
+    const includesNames = (aliases: string[] | null | undefined): boolean =>
+      Boolean(aliases?.some((alias) => names.includes(alias)));
+
+    // A package without a compose file must not prevent changing the clients
+    const compose = fs.existsSync(getDockerComposePathSmart(dnpName)) ? new ComposeFileEditor(dnpName, false) : null;
+    const services = Object.values(compose?.services() ?? {});
+    if (services.some((service) => includesNames(service.getNetworks()[stakerNetwork]?.aliases))) return true;
+    // The file no longer has them if it could be edited, but then the container could not be stopped
+    for (const { containerName } of containers.filter(isActive)) {
+      const { Networks } = (await dockerContainerInspect(containerName)).NetworkSettings;
+      if (includesNames(Networks[stakerNetwork]?.Aliases)) return true;
+    }
+    return false;
+  }
+
+  /** Leaves a client stopped, and without the names of the selected one. Throws if it still runs */
+  private async stopClient({
+    dnpName,
+    network,
+    fullnodeAliases
+  }: {
+    dnpName: string;
+    network: Network;
+    fullnodeAliases: string[];
+  }): Promise<void> {
+    db.forgetServicesToStart(dnpName);
+    const pkg = await listPackageNoThrow({ dnpName });
+    if (!pkg) return this.removeStakerNamesOfNotInstalled({ dnpName, network, fullnodeAliases });
+    await this.unsetStakerPkgConfig({ pkg, network, fullnodeAliases }).catch((e) =>
+      logs.error(`Error stopping ${dnpName}`, e)
+    );
+    // Never run two clients with the same keys
+    if ((await listPackageNoThrow({ dnpName }))?.containers.some(isActive))
+      throw Error(`${dnpName} can't be stopped, and only one client of ${network} may run. Stop it from its page`);
+  }
+
+  /**
+   * Replaces the selected client. If it fails, the previous client goes back to how it was.
+   *
+   * The caller must store the new client as the selected one, and then forget the services to start
+   * of the previous one: until then a dappmanager restart returns to it, see `undoInterruptedSwitch`
+   */
+  private async switchClient({
+    prevPkg,
+    newClient,
+    network,
+    fullnodeAliases,
+    userSettings
+  }: {
+    prevPkg: InstalledPackageData;
+    newClient: string;
+    network: Network;
+    fullnodeAliases: string[];
+    userSettings: UserSettings;
+  }): Promise<void> {
+    const prevClient = prevPkg.dnpName;
+    const activeServices = prevPkg.containers.filter(isActive).map((container) => container.serviceName);
+    // An operation before this one may have left services to start
+    const services = uniq([...activeServices, ...(db.pendingStarts.get(prevClient)?.services ?? [])]);
+    db.pendingStarts.set(prevClient, { services, reason: "switch", newClient });
+
+    try {
+      await this.unsetStakerPkgConfig({ pkg: prevPkg, network, fullnodeAliases });
+      await this.setNewStakerPkgConfig(newClient, userSettings);
+    } catch (e) {
+      logs.error(`Error switching from ${prevClient} to ${newClient}, going back to ${prevClient}`, e);
+      await this.undoSwitch({ prevClient, newClient, network, fullnodeAliases }).catch((undoError) =>
+        logs.error(`Error going back to ${prevClient}`, undoError)
+      );
+      db.pendingStarts.setInterrupted(prevClient);
+      throw e;
+    }
+  }
+
+  private async setNewStakerPkgConfig(dnpName: string, userSettings: UserSettings): Promise<void> {
     await this.setStakerPkgConfig({
-      dnpName: newStakerDnpName,
-      isInstalled: Boolean(await listPackageNoThrow({ dnpName: newStakerDnpName })),
+      dnpName,
+      isInstalled: Boolean(await listPackageNoThrow({ dnpName })),
       userSettings,
       waitIfBusy: true
     });
+    db.forgetServicesToStart(dnpName);
+  }
+
+  /**
+   * Leaves the previous client of a switch as it was before: connected to the staker network, and
+   * with the services running that were running. The new client is left stopped
+   */
+  private async undoSwitch({
+    prevClient,
+    newClient,
+    network,
+    fullnodeAliases
+  }: {
+    prevClient: string;
+    newClient: string;
+    network: Network;
+    fullnodeAliases: string[];
+  }): Promise<void> {
+    const pendingStart = db.pendingStarts.get(prevClient);
+    // Some of its services may have been started
+    await this.stopClient({ dnpName: newClient, network, fullnodeAliases });
+
+    const networks = await this.getNetworkSettings(network, prevClient);
+    // The user has started, stopped or replaced the previous client meanwhile
+    if (!isEqual(db.pendingStarts.get(prevClient), pendingStart)) return;
+
+    const composeEditor = new ComposeFileEditor(prevClient, false);
+    composeEditor.applyUserSettings({ networks }, { dnpName: prevClient });
+    composeEditor.write();
+
+    await startPendingServices(prevClient);
+  }
+
+  /**
+   * Goes back to the selected client if the dappmanager restarted while it was being replaced, or if
+   * it could not go back to it when the change failed
+   */
+  protected async undoInterruptedClientSwitch({
+    network,
+    selectedClient,
+    fullnodeAliases
+  }: {
+    network: Network;
+    selectedClient: string | null | undefined;
+    fullnodeAliases: string[];
+  }): Promise<void> {
+    const pendingStart = selectedClient && db.pendingStarts.getInterrupted()[selectedClient];
+    if (!pendingStart || isStakerConfigChanging(network)) return;
+
+    const onChangeEnd = flagStakerConfigChange(network);
+    try {
+      const { newClient } = pendingStart;
+      logs.info(`The switch from ${selectedClient} to ${newClient} did not end, going back to ${selectedClient}`);
+      await this.undoSwitch({ prevClient: selectedClient, newClient, network, fullnodeAliases });
+    } finally {
+      onChangeEnd();
+    }
   }
 
   protected async isPackageInstalled(dnpName: string): Promise<boolean> {
@@ -217,14 +449,14 @@ protected async getAll({
    */
   private async unsetStakerPkgConfig({
     pkg,
-    dockerNetworkName,
+    network,
     fullnodeAliases
   }: {
     pkg: InstalledPackageData;
-    dockerNetworkName: string;
+    network: Network;
     fullnodeAliases: string[];
   }): Promise<void> {
-    this.removeStakerNetworkFromCompose(pkg.dnpName, dockerNetworkName);
+    this.removeStakerNetworkFromCompose(pkg.dnpName, params.DOCKER_STAKER_NETWORKS[network]);
     this.removeFullnodeAliasFromDncoreNetwork(pkg.dnpName, fullnodeAliases);
 
     // This recreates the package containers so that they include the recently added configuration

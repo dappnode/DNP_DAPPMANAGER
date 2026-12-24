@@ -21,6 +21,7 @@ import type {
 } from "@dappnode/types";
 import { validateManifestSchema, validateDappnodeCompose, validateSetupWizardSchema } from "@dappnode/schemas";
 import { yamlParse } from "@dappnode/utils";
+import * as db from "@dappnode/db";
 import { logs } from "@dappnode/logger";
 import { getUserActionLogs } from "../calls/getUserActionLogs.js";
 import { nodeStatusGetByNetwork } from "../calls/nodeStatusGet.js";
@@ -363,18 +364,20 @@ const startPackageTool: DappnodeTool = {
     logs.info(`MCP: dappnode_start_package(${dnpName})`);
     const pkg = await listPackage({ dnpName });
     const results: { container: string; ok: boolean; error?: string }[] = [];
-    for (const c of pkg.containers || []) {
-      try {
-        await dockerContainerStart(c.containerName);
-        results.push({ container: c.containerName, ok: true });
-      } catch (err) {
-        results.push({
-          container: c.containerName,
-          ok: false,
-          error: err instanceof Error ? err.message : String(err)
-        });
+    await db.withForgottenServicesToStart(pkg.dnpName, async () => {
+      for (const c of pkg.containers || []) {
+        try {
+          await dockerContainerStart(c.containerName);
+          results.push({ container: c.containerName, ok: true });
+        } catch (err) {
+          results.push({
+            container: c.containerName,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
       }
-    }
+    });
     return { dnpName, results };
   }
 };
@@ -392,18 +395,20 @@ const stopPackageTool: DappnodeTool = {
     logs.info(`MCP: dappnode_stop_package(${dnpName})`);
     const pkg = await listPackage({ dnpName });
     const results: { container: string; ok: boolean; error?: string }[] = [];
-    for (const c of pkg.containers || []) {
-      try {
-        await dockerContainerStop(c.containerName);
-        results.push({ container: c.containerName, ok: true });
-      } catch (err) {
-        results.push({
-          container: c.containerName,
-          ok: false,
-          error: err instanceof Error ? err.message : String(err)
-        });
+    await db.withForgottenServicesToStart(pkg.dnpName, async () => {
+      for (const c of pkg.containers || []) {
+        try {
+          await dockerContainerStop(c.containerName);
+          results.push({ container: c.containerName, ok: true });
+        } catch (err) {
+          results.push({
+            container: c.containerName,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
       }
-    }
+    });
     return { dnpName, results };
   }
 };

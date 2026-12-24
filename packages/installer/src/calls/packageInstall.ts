@@ -68,23 +68,24 @@ export async function packageInstall(
         throw Error(`Package ${release.dnpName} can only be installed as signed`);
     }
 
-    // Gather all data necessary for the install
-    const packagesData = await getInstallerPackagesData({
-      releases,
-      userSettings,
-      notificationsSettings,
-      currentVersions,
-      reqName
-    });
-    logs.debug("Packages data", packagesData);
-    logs.debug("User settings", userSettings);
-
     // Make sure that no package is already being installed
-    const dnpNames = packagesData.map(({ dnpName }) => dnpName);
+    const dnpNames = releases.map(({ dnpName }) => dnpName);
     for (const dnpName of dnpNames) if (packageIsInstalling(dnpName)) throw Error(`${dnpName} is installing`);
 
     try {
+      // Before their settings are read: they must not change until the install ends
       flagPackagesAreInstalling(dnpNames);
+
+      // Gather all data necessary for the install
+      const packagesData = await getInstallerPackagesData({
+        releases,
+        userSettings,
+        notificationsSettings,
+        currentVersions,
+        reqName
+      });
+      logs.debug("Packages data", packagesData);
+      logs.debug("User settings", userSettings);
 
       await downloadImages(dappnodeInstaller, packagesData, log);
       await downloadAvatars(dappnodeInstaller, packagesData, log);

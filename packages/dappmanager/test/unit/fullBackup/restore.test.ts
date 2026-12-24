@@ -7,11 +7,13 @@ import { expect } from "chai";
 import tar from "tar-stream";
 import * as db from "@dappnode/db";
 import { params } from "@dappnode/params";
+import { flagStakerConfigChange } from "@dappnode/stakers";
 import {
   FullBackupManifest,
   FullBackupRestoreMode,
   FullBackupRestorePackagePlan,
   InstalledPackageData,
+  Network,
   PackageContainer,
   UserSettings
 } from "@dappnode/types";
@@ -671,6 +673,31 @@ describe("fullBackup / restore", () => {
       expect(getRestoreStatus().status).to.equal("done");
       expect(calls).to.include(`apply ${app}`);
     });
+  });
+
+  it("does not select other clients while the staker configuration is being changed", async () => {
+    const { deps, calls } = fakeNode([]);
+    const onChangeEnd = flagStakerConfigChange(Network.Gnosis);
+    await startRestore({ filePath: backupFile, password, mode: "clone", confirmValidatorsOff: true, deps });
+    await waitForRestoreJob();
+    onChangeEnd();
+    const step = getRestoreStatus().steps?.find(({ id }) => id === "staker-selections");
+    expect(step?.error).to.include("The staker configuration of gnosis is being changed");
+    expect(calls).to.not.include("apply-staker-selections");
+    expect(db.readMainDbRaw()[EXECUTION_KEY]).to.not.equal(app);
+  });
+
+  it("decides itself which packages to start", async () => {
+    const other = "other.dnp.dappnode.eth";
+    const { deps } = fakeNode([installedPkg(app, "1.0.0"), installedPkg(other, "1.0.0", false)]);
+    for (const dnpName of [app, other])
+      db.pendingStarts.set(dnpName, { services: [dnpName], reason: "switch", newClient: nethermind });
+    await startRestore({ filePath: backupFile, password, mode: "merge", confirmValidatorsOff: true, deps });
+    await waitForRestoreJob();
+
+    // The other one is not part of the restore
+    expect(db.pendingStarts.get(app)).to.equal(undefined);
+    expect(db.pendingStarts.get(other)).to.not.equal(undefined);
   });
 
   it("removes packages that are not in the backup when cloning", async () => {

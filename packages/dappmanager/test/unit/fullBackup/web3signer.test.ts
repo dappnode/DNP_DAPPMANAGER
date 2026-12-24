@@ -10,6 +10,7 @@ import { InstalledPackageData, PackageContainer } from "@dappnode/types";
 import { FullBackupDeps, writeFullBackup } from "../../../src/fullBackup/create.js";
 import { EncryptOptions } from "../../../src/fullBackup/format.js";
 import { readBackupManifest } from "../../../src/fullBackup/read.js";
+import { PackageStopOptions } from "../../../src/fullBackup/packageStop.js";
 import { inspectBackup } from "../../../src/fullBackup/plan.js";
 import {
   getRestoreDir,
@@ -469,14 +470,24 @@ describe("fullBackup / web3signer", () => {
       // The package's one-shot flyway service has exited, as always
       const brain = fakeBrain([pk1, pk2]);
       const events = brain.events;
+      const deps = backupDeps(brain.client, events);
+      const stopOptions: (PackageStopOptions | undefined)[] = [];
       const result = await writeFullBackup({
         password,
         outDir,
         keepValidatorsStopped: true,
         encryptOptions: fast,
-        deps: backupDeps(brain.client, events)
+        deps: {
+          ...deps,
+          stopForBackup: (pkg, options) => {
+            stopOptions.push(options);
+            return deps.stopForBackup(pkg, options);
+          }
+        }
       });
 
+      // None of its services is started later
+      expect(stopOptions).to.deep.equal([{ keepStopped: true }]);
       // Copied before the delete (it removes the keystore files), stopped after
       expect(events).to.deep.equal([
         "copy /data/keyfiles",

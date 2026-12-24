@@ -141,6 +141,15 @@ export class Consensus extends StakerComponent {
     }
   }
 
+  /** Goes back to the selected client if a change of it did not end */
+  async undoInterruptedSwitch(network: Network): Promise<void> {
+    await super.undoInterruptedClientSwitch({
+      network,
+      selectedClient: this.DbHandlers[network].get(),
+      fullnodeAliases: this.getFullnodeAliases(network)
+    });
+  }
+
   async setNewConsensus(
     network: Network,
     newConsensusDnpName: string | null,
@@ -155,17 +164,24 @@ export class Consensus extends StakerComponent {
 
     await super.setNew({
       newStakerDnpName: newConsensusDnpName,
-      dockerNetworkName: params.DOCKER_STAKER_NETWORKS[network],
-      fullnodeAliases: [`beacon-chain.${network}.dncore.dappnode`, `validator.${network}.dncore.dappnode`],
+      network,
+      fullnodeAliases: this.getFullnodeAliases(network),
       compatibleClients: Consensus.CompatibleConsensus[network],
       userSettings,
       prevClient: prevConsClientDnpName
     });
     // persist on db
-    if (newConsensusDnpName !== prevConsClientDnpName) await this.DbHandlers[network].set(newConsensusDnpName);
+    if (newConsensusDnpName !== prevConsClientDnpName) {
+      await this.DbHandlers[network].set(newConsensusDnpName);
+      if (prevConsClientDnpName) db.forgetServicesToStart(prevConsClientDnpName);
+    }
 
     // Clear backup beacon nodes from the previous client if switching clients
     await this.clearBackupBeaconNodesFromPrevClient(network, prevConsClientDnpName, newConsensusDnpName);
+  }
+
+  private getFullnodeAliases(network: Network): string[] {
+    return [`beacon-chain.${network}.dncore.dappnode`, `validator.${network}.dncore.dappnode`];
   }
 
   /**
@@ -249,7 +265,7 @@ export class Consensus extends StakerComponent {
 
     const userSettings = {
       environment,
-      networks: this.getStakerNetworkSettings(network)
+      networks: await this.getNetworkSettings(network)
     };
 
     return userSettings;
@@ -282,7 +298,7 @@ export class Consensus extends StakerComponent {
     }
   }
 
-  private getStakerNetworkSettings(network: Network): UserSettings["networks"] {
+  protected async getNetworkSettings(network: Network): Promise<UserSettings["networks"]> {
     // helper to build each service's networks
     const buildSvc = (svcName: string) => ({
       [params.DOCKER_STAKER_NETWORKS[network]]: {

@@ -1,5 +1,8 @@
 import { expect } from "chai";
+import * as db from "@dappnode/db";
+import { withComposeLock } from "@dappnode/dockerapi";
 import { InstalledPackageData, PackageContainer } from "@dappnode/types";
+import { getDockerComposePath } from "@dappnode/utils";
 import { PackageStopDocker, stopPackageForBackup } from "../../../src/fullBackup/packageStop.js";
 
 const dnpName = "web3signer.dnp.dappnode.eth";
@@ -48,6 +51,9 @@ function fakeDocker(pkg: InstalledPackageData, events: string[], overrides: Part
 }
 
 describe("fullBackup / stopPackageForBackup", () => {
+  beforeEach(() => db.clearMainDb());
+  after(() => db.clearMainDb());
+
   it("restarts only the services that were running, in one compose call", async () => {
     // A one-shot migration container that exited and a service the user stopped
     const pkg = installedPkg({ flyway: "exited", postgres: "running", signer: "running", brain: "exited" });
@@ -124,11 +130,15 @@ describe("fullBackup / stopPackageForBackup", () => {
 
   it("fails if a container still runs after the stop", async () => {
     const pkg = installedPkg({ postgres: "running", signer: "running" });
+    let listed = pkg;
     const events: string[] = [];
     const docker = fakeDocker(pkg, events, {
       // The stop reports success but the signer was not stopped
-      composeStop: async () => "",
-      listPackage: async () => installedPkg({ postgres: "exited", signer: "running" })
+      composeStop: async () => {
+        listed = installedPkg({ postgres: "exited", signer: "running" });
+        return "";
+      },
+      listPackage: async () => listed
     });
     try {
       await stopPackageForBackup(pkg, docker);
@@ -139,16 +149,94 @@ describe("fullBackup / stopPackageForBackup", () => {
     expect(events).to.deep.equal(["start postgres signer"]);
   });
 
-  it("fails if the package was started after it was listed as stopped", async () => {
-    const pkg = installedPkg({ signer: "exited" });
+  it("stops a package that was started after it was listed as stopped", async () => {
     const events: string[] = [];
-    const docker = fakeDocker(pkg, events, { listPackage: async () => installedPkg({ signer: "running" }) });
-    try {
-      await stopPackageForBackup(pkg, docker);
-      throw Error("Expected an error");
-    } catch (e) {
-      expect((e as Error).message).to.equal("these services are still running: signer");
-    }
-    expect(events).to.deep.equal([]);
+    const docker = fakeDocker(installedPkg({ signer: "running" }), events);
+    await stopPackageForBackup(installedPkg({ signer: "exited" }), docker);
+    expect(events).to.deep.equal(["stop {}"]);
+  });
+
+  it("waits for the operation in progress, which may start the package", async () => {
+    const pkg = installedPkg({ signer: "running" });
+    const events: string[] = [];
+    let stopped: Promise<unknown> | undefined;
+    await withComposeLock(getDockerComposePath(dnpName, false), async () => {
+      await Promise.resolve();
+      stopped = stopPackageForBackup(pkg, fakeDocker(pkg, events));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      events.push("up");
+    });
+    await stopped;
+    expect(events).to.deep.equal(["up", "stop {}"]);
+  });
+
+  it("does not start a package that the user started, stopped or removed meanwhile", async () => {
+    const pkg = installedPkg({ signer: "running" });
+    const events: string[] = [];
+    const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, events));
+    db.forgetServicesToStart(dnpName);
+    await restart?.();
+    expect(events).to.deep.equal(["stop {}"]);
+  });
+
+  describe("a package that is left stopped", () => {
+    const pendingStart = { services: ["signer"], reason: "switch", newClient: "other.dnp.dappnode.eth" } as const;
+
+    it("forgets what is recorded while it's being stopped, until the operation fails", async () => {
+      const pkg = installedPkg({ signer: "running" });
+      const events: string[] = [];
+      const base = fakeDocker(pkg, events);
+      const docker: PackageStopDocker = {
+        ...base,
+        composeStop: async (dcPath, options) => {
+          // A client change still reads that it runs
+          db.pendingStarts.set(dnpName, { ...pendingStart, services: ["signer"] });
+          return base.composeStop(dcPath, options);
+        }
+      };
+      const restart = await stopPackageForBackup(pkg, docker, { keepStopped: true });
+      expect(db.pendingStarts.get(dnpName)).to.equal(undefined);
+
+      await restart?.();
+      expect(events).to.deep.equal(["stop {}", "start signer"]);
+      expect(db.pendingStarts.getInterrupted()[dnpName]).to.deep.include(pendingStart);
+    });
+
+    it("forgets what is recorded of a package that is already stopped, until the operation fails", async () => {
+      const pkg = installedPkg({ signer: "exited" });
+      const events: string[] = [];
+      db.pendingStarts.set(dnpName, { ...pendingStart, services: ["signer"] });
+      const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, events), { keepStopped: true });
+      expect(db.pendingStarts.get(dnpName)).to.equal(undefined);
+
+      await restart?.();
+      expect(events).to.deep.equal([]);
+      expect(db.pendingStarts.getInterrupted()[dnpName]).to.deep.include(pendingStart);
+    });
+
+    it("is not started if the operation fails and the user was stopping it too", async () => {
+      const pkg = installedPkg({ signer: "running" });
+      const events: string[] = [];
+      const base = fakeDocker(pkg, events);
+      const docker: PackageStopDocker = {
+        ...base,
+        composeStop: async (dcPath, options) => {
+          db.forgetServicesToStart(dnpName);
+          return base.composeStop(dcPath, options);
+        }
+      };
+      const restart = await stopPackageForBackup(pkg, docker, { keepStopped: true });
+      await restart?.();
+      expect(events).to.deep.equal(["stop {}"]);
+    });
+
+    it("is not started if the operation fails after the user has started or stopped it", async () => {
+      const pkg = installedPkg({ signer: "running" });
+      const events: string[] = [];
+      const restart = await stopPackageForBackup(pkg, fakeDocker(pkg, events), { keepStopped: true });
+      db.forgetServicesToStart(dnpName);
+      await restart?.();
+      expect(events).to.deep.equal(["stop {}"]);
+    });
   });
 });

@@ -790,8 +790,10 @@ __metadata:
     "@dappnode/logger": "workspace:^0.1.0"
     "@dappnode/types": "workspace:^0.1.0"
     "@dappnode/utils": "workspace:^0.1.0"
+    "@types/mocha": "npm:^10.0.10"
     "@types/semver": "npm:7.8.0"
     lodash-es: "npm:^4.18.1"
+    mocha: "npm:^12.0.3"
     semver: "npm:7.8.6"
     typescript: "npm:5.9.3"
   languageName: unknown

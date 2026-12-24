@@ -111,13 +111,22 @@ export class Execution extends StakerComponent {
     }
   }
 
+  /** Goes back to the selected client if a change of it did not end */
+  async undoInterruptedSwitch(network: Network): Promise<void> {
+    await super.undoInterruptedClientSwitch({
+      network,
+      selectedClient: this.DbHandlers[network].get(),
+      fullnodeAliases: this.getFullnodeAliases(network)
+    });
+  }
+
   async setNewExecution(network: Network, newExecutionDnpName: string | null) {
     const prevExecClientDnpName = this.DbHandlers[network].get();
 
     await super.setNew({
       newStakerDnpName: newExecutionDnpName,
-      dockerNetworkName: params.DOCKER_STAKER_NETWORKS[network],
-      fullnodeAliases: [`execution.${network}.dncore.dappnode`],
+      network,
+      fullnodeAliases: this.getFullnodeAliases(network),
       compatibleClients: Execution.CompatibleExecutions[network],
       userSettings: await this.getUserSettings(network, newExecutionDnpName),
       prevClient: prevExecClientDnpName
@@ -126,28 +135,35 @@ export class Execution extends StakerComponent {
     if (newExecutionDnpName !== prevExecClientDnpName) {
       // persist on db
       await this.DbHandlers[network].set(newExecutionDnpName);
+      if (prevExecClientDnpName) db.forgetServicesToStart(prevExecClientDnpName);
     }
+  }
+
+  private getFullnodeAliases(network: Network): string[] {
+    return [`execution.${network}.dncore.dappnode`];
   }
 
   private async getUserSettings(network: Network, dnpName: string | null): Promise<UserSettings> {
     if (!dnpName) return {};
 
+    return { networks: await this.getNetworkSettings(network, dnpName) };
+  }
+
+  protected async getNetworkSettings(network: Network, dnpName: string): Promise<UserSettings["networks"]> {
     const execService = await this.getExecutionServiceName(dnpName);
 
     return {
-      networks: {
-        rootNetworks: this.getComposeRootNetworks(network),
-        serviceNetworks: {
-          [execService]: {
-            [params.DOCKER_STAKER_NETWORKS[network]]: {
-              aliases: [`execution.${network}.staker.dappnode`]
-            },
-            [params.DOCKER_PRIVATE_NETWORK_NAME]: {
-              aliases: [`execution.${network}.dncore.dappnode`]
-            },
-            [params.DOCKER_PRIVATE_NETWORK_NEW_NAME]: {
-              aliases: [`execution.${network}.dappnode.private`]
-            }
+      rootNetworks: this.getComposeRootNetworks(network),
+      serviceNetworks: {
+        [execService]: {
+          [params.DOCKER_STAKER_NETWORKS[network]]: {
+            aliases: [`execution.${network}.staker.dappnode`]
+          },
+          [params.DOCKER_PRIVATE_NETWORK_NAME]: {
+            aliases: [`execution.${network}.dncore.dappnode`]
+          },
+          [params.DOCKER_PRIVATE_NETWORK_NEW_NAME]: {
+            aliases: [`execution.${network}.dappnode.private`]
           }
         }
       }

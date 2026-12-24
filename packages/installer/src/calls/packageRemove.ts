@@ -1,4 +1,5 @@
 import fs from "fs";
+import * as db from "@dappnode/db";
 import { eventBus } from "@dappnode/eventbus";
 import { params } from "@dappnode/params";
 import { getRepoDirPath, getDockerComposePath, getAvatarPath, shell } from "@dappnode/utils";
@@ -12,6 +13,15 @@ import {
 } from "@dappnode/dockerapi";
 import { httpsPortal } from "@dappnode/httpsportal";
 import { ethicalMetricsDnpName, unregister } from "@dappnode/ethicalmetrics";
+
+/** Removing the package may be how the user frees up a disk that is completely full: go on without the db */
+function forgetServicesToStart(dnpName: string): void {
+  try {
+    db.forgetServicesToStart(dnpName);
+  } catch (e) {
+    logs.error(`Error forgetting the services to start of ${dnpName}. Continue with package remove`, e);
+  }
+}
 
 /**
  * Remove package data: docker down + disk files
@@ -37,6 +47,8 @@ export async function packageRemove({
   ) {
     throw Error("Core packages cannot be removed");
   }
+
+  forgetServicesToStart(dnp.dnpName);
 
   // Remove portal https portal mappings if any.
   // MUST removed before deleting containers
@@ -106,6 +118,9 @@ export async function packageRemove({
   } catch (e) {
     logs.debug(`Failed to remove avatar for ${dnp.dnpName}: ${e}`);
   }
+
+  // Again, others may have read that it runs before its containers were removed
+  forgetServicesToStart(dnp.dnpName);
 
   // Emit packages update
   eventBus.requestPackages.emit();

@@ -11,6 +11,7 @@ import { logs } from "@dappnode/logger";
 import { httpsPortal } from "@dappnode/httpsportal";
 import { dockerGetArchive, listPackages } from "@dappnode/dockerapi";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
+import { packageInstallInProgress } from "@dappnode/installer";
 import { getDockerComposePath, getManifestPath } from "@dappnode/utils";
 import {
   FullBackupCreateResult,
@@ -40,7 +41,13 @@ import {
   readInstalledManifest,
   VALIDATOR_DATA_LEFT_OUT
 } from "./coverage.js";
-import { activeServices, canStopForBackup, RestartPackage, stopPackageForBackup } from "./packageStop.js";
+import {
+  activeServices,
+  canStopForBackup,
+  PackageStopOptions,
+  RestartPackage,
+  stopPackageForBackup
+} from "./packageStop.js";
 import {
   BrainClient,
   createBrainClient,
@@ -92,7 +99,7 @@ export interface FullBackupDeps {
   getArchive: (containerName: string, path: string) => Promise<NodeJS.ReadableStream>;
   getHttpsMappings: () => Promise<FullBackupHttpsMappings>;
   /** Gracefully stop a package before copying its data; returns how to restart it */
-  stopForBackup: (pkg: InstalledPackageData) => Promise<RestartPackage | null>;
+  stopForBackup: (pkg: InstalledPackageData, options?: PackageStopOptions) => Promise<RestartPackage | null>;
   /** Staking Brain of a Web3Signer package */
   brainClient: (dnpName: string) => BrainClient;
   waitForBrain: (client: BrainClient) => Promise<void>;
@@ -102,7 +109,7 @@ const defaultDeps: FullBackupDeps = {
   listPackages,
   getArchive: dockerGetArchive,
   getHttpsMappings: () => httpsPortal.getMappings(),
-  stopForBackup: stopPackageForBackup,
+  stopForBackup: (pkg, options) => stopPackageForBackup(pkg, undefined, options),
   brainClient: createBrainClient,
   waitForBrain: (client) => waitForBrain(client)
 };
@@ -389,6 +396,23 @@ async function checkWeb3signersCanExport(ctx: StageContext, packages: InstalledP
   }
 }
 
+/** When moving, before anything is stopped: a validator must not be started by its update once its data is copied */
+function checkMovingValidators(ctx: StageContext, packages: InstalledPackageData[]): void {
+  if (!ctx.keepValidatorsStopped) return;
+  const validators = packages.filter((pkg) => {
+    let manifest: Manifest | null = null;
+    try {
+      manifest = readInstalledManifest(pkg.dnpName, pkg.isCore);
+    } catch {
+      // Reported when the package is staged
+    }
+    return isValidatorPackage({ dnpName: pkg.dnpName, backup: manifest?.backup ?? [] }) && canStopForBackup(pkg);
+  });
+  for (const { dnpName } of validators)
+    if (packageInstallInProgress(dnpName))
+      throw Error(`${dnpName} is being installed or updated, nothing was changed. Try again once it ends`);
+}
+
 /**
  * Web3Signer when moving or reinstalling this node. Its slashing protection
  * lives in Postgres, so instead of copying it:
@@ -478,7 +502,7 @@ async function stageWeb3signerForMove(
   // Nothing can sign with the removed keys any more; stop it anyway, like other validators
   try {
     ctx.progress.step = "stopping";
-    exported.restart = await ctx.deps.stopForBackup(pkg);
+    exported.restart = await ctx.deps.stopForBackup(pkg, { keepStopped: true });
     ctx.stoppedValidators.push(pkg.dnpName);
   } catch (e) {
     ctx.warnings.push(`${pkg.dnpName}: could not be stopped after removing its validator keys: ${e.message}`);
@@ -611,7 +635,7 @@ async function stageBackupItemsStopped(
   if (validator && canStopForBackup(pkg)) {
     ctx.progress.step = "stopping";
     try {
-      restart = await ctx.deps.stopForBackup(pkg);
+      restart = await ctx.deps.stopForBackup(pkg, { keepStopped });
       stopped = true;
     } catch (e) {
       ctx.warnings.push(`${pkg.dnpName}: could not be stopped, its data was copied while running: ${e.message}`);
@@ -919,6 +943,7 @@ export async function writeFullBackup({
     const { warnings } = ctx;
     const installed = await deps.listPackages();
     await checkWeb3signersCanExport(ctx, installed);
+    checkMovingValidators(ctx, installed);
     const dappmanagerFiles = stageDappmanagerFiles(staging);
     dappmanagerFiles.httpsMappings = await stageHttpsMappings(deps, staging, warnings);
 

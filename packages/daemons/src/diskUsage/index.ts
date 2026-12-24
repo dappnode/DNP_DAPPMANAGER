@@ -5,6 +5,7 @@ import { eventBus } from "@dappnode/eventbus";
 import { logs } from "@dappnode/logger";
 import { notifications } from "@dappnode/notifications";
 import { Category, Priority, Status } from "@dappnode/types";
+import { uniq } from "lodash-es";
 
 /**
  * Commands
@@ -30,11 +31,24 @@ const thresholds = [
 ];
 
 /**
+ * The user has to start the packages again, also the ones that an update, a backup or a client
+ * change had stopped before. An error here must not prevent stopping the packages
+ */
+async function forgetServicesToStart(filterCommand: string): Promise<void> {
+  try {
+    const dnpNames = await shell(`docker ps --all ${filterCommand} --format '{{.Label "dappnode.dnp.dnpName"}}'`);
+    for (const dnpName of uniq(dnpNames.split(/\r?\n/g).filter(Boolean))) db.forgetServicesOnFullDisk(dnpName);
+  } catch (e) {
+    logs.error("Error forgetting the services to start on disk usage daemon", e);
+  }
+}
+
+/**
  * Monitors disk usage of this DAppNode
  * If disk usage reaches a critical level (< 1GB)
  * it will stop all non cores + etchain + ipfs
  */
-async function monitorDiskUsage(): Promise<void> {
+export async function monitorDiskUsage(): Promise<void> {
   try {
     const diskAvailable = await shell(`df -k / | awk 'NR>1 { print $4}'`);
     if (!diskAvailable || typeof diskAvailable !== "string") throw Error("diskAvailable return must be a string");
@@ -62,6 +76,8 @@ async function monitorDiskUsage(): Promise<void> {
         // Log that the threshold has been triggered
         logs.warn(`Disk usage threshold "${threshold.id}" has been triggered`);
 
+        await forgetServicesToStart(threshold.filterCommand);
+
         /**
          * Stop the DNPs using a docker filter.
          * Since calling docker stop without containers will throw an error,
@@ -83,6 +99,9 @@ async function monitorDiskUsage(): Promise<void> {
             logs.error("Error stopping containers on disk usage daemon", e);
           }
         }
+
+        // Again: an operation may have read that they run while they were being stopped
+        await forgetServicesToStart(threshold.filterCommand);
 
         // Format the names output to display the exact list of stopped containers
         const stoppedContainerNames = names && typeof names === "string" ? names.split(/\r?\n/g) : [];
