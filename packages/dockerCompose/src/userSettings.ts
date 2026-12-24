@@ -236,9 +236,11 @@ export function applyUserSettings(
     );
     // ##### </DEPRECATED>
 
+    // Existing default labels take precedence: in an installed compose the current values
+    // may already be the user's, only the compose of a release has the package's defaults
     const nextLabels = {
-      ...(service.labels || {}),
-      ...writeDefaultsToLabels(pick(service, ["environment", "ports", "volumes"]))
+      ...writeDefaultsToLabels(pick(service, ["environment", "ports", "volumes"])),
+      ...(service.labels || {})
     };
 
     return {
