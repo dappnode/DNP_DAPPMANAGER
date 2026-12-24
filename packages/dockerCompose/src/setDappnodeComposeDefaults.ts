@@ -1,6 +1,7 @@
 import { mapValues, toPairs, sortBy, fromPairs, pick } from "lodash-es";
 import { getPrivateNetworkAliases, getIsCore, parseEnvironment, getIsMonoService } from "@dappnode/utils";
 import { params } from "@dappnode/params";
+import { dockerParams } from "@dappnode/schemas";
 import { cleanCompose } from "./clean.js";
 import { parseServiceNetworks } from "./networks.js";
 import {
@@ -27,15 +28,19 @@ export function setDappnodeComposeDefaults(composeUnsafe: Compose, manifest: Man
     version: composeUnsafe.version,
 
     services: mapValues(composeUnsafe.services, (serviceUnsafe, serviceName) => {
+      const pickedServiceKeys = dockerParams.SKIP_COMPOSE_VALIDATION
+        ? serviceUnsafe
+        : pick(
+            serviceUnsafe,
+            dockerComposeSafeKeys.filter((safeKey) => safeKey !== "build" && safeKey !== "logging")
+          );
+
       return sortServiceKeys({
         // OVERRIDABLE VALUES: values that in case of not been set, it will take the following values
         restart: "unless-stopped",
 
         // SAFE KEYS: values that are whitelisted
-        ...pick(
-          serviceUnsafe,
-          dockerComposeSafeKeys.filter((safeKey) => safeKey !== "build" && safeKey !== "logging")
-        ),
+        ...pickedServiceKeys,
 
         // MANDATORY VALUES: values that will be overwritten with dappnode defaults
         // Force `json-file` and prevent packages from injecting journald logging.
