@@ -13,6 +13,8 @@ export async function dockerCleanOldImages(dnpName: string, version: string): Pr
   const imagesToDelete = repoImages.filter(
     (image) =>
       image.RepoTags &&
+      // `every` is true for an image without tags, which may be of anything
+      image.RepoTags.length > 0 &&
       image.RepoTags.every((tag) => {
         const [imageName, imageVersion] = tag.split(":");
         return (
