@@ -1,12 +1,37 @@
 import React from "react";
 import SubTitle from "components/SubTitle";
 import { useNetworkStats } from "hooks/useNetworkStats";
-import { NoNodesCard, RewardsCard, StatusCard, ValidatorsCard } from "./NetworkCards";
-import { DashboardSupportedNetwork, Network } from "@dappnode/types";
+import { usePackageNodes } from "hooks/usePackageNodes";
+import { NoNodesCard, PackageNodesCard, RewardsCard, StatusCard, ValidatorsCard } from "./NetworkCards";
+import { DashboardSupportedNetwork, Network, PackageNodeStatus } from "@dappnode/types";
 import Loading from "components/Loading";
 import "./networkStats.scss";
 
+/** Nodes of other chains, one card per network. A node that declares no network gets a card of its own */
+function groupByNetwork(nodes: PackageNodeStatus[]): [string, PackageNodeStatus[]][] {
+  const groups = new Map<string, PackageNodeStatus[]>();
+  for (const node of nodes) {
+    const network = node.network ?? node.dnpName.split(".")[0];
+    groups.set(network, [...(groups.get(network) ?? []), node]);
+  }
+  return [...groups.entries()];
+}
+
+const OtherNodes = ({ nodes }: { nodes: PackageNodeStatus[] }) => (
+  <div>
+    <div className="network-header">
+      <SubTitle>OTHER NODES</SubTitle>
+    </div>
+    <div className="network-cards-container other-nodes">
+      {groupByNetwork(nodes).map(([network, networkNodes]) => (
+        <PackageNodesCard key={network} network={network} nodes={networkNodes} />
+      ))}
+    </div>
+  </div>
+);
+
 export default function NetworkStats() {
+  const packageNodes = usePackageNodes();
   const {
     networkStats,
     clientsLoading,
@@ -26,11 +51,11 @@ export default function NetworkStats() {
     );
   }
 
-  // After discovery: if no networks have clients, show the empty state
+  // After discovery: if no networks have clients, show the nodes of other chains, or the empty state
   if (!networksWithClients || networksWithClients.length === 0) {
     return (
       <div className="network-stats">
-        <NoNodesCard />
+        {packageNodes.length > 0 ? <OtherNodes nodes={packageNodes} /> : <NoNodesCard />}
       </div>
     );
   }
@@ -63,16 +88,14 @@ export default function NetworkStats() {
               )}
 
               {data && data.beaconExplorer && data.validators && data.validators.total > 0 && (
-                <RewardsCard
-                  network={network}
-                  beaconExplorer={data.beaconExplorer}
-                  pubKeys={data.validators.pubKeys}
-                />
+                <RewardsCard network={network} beaconExplorer={data.beaconExplorer} pubKeys={data.validators.pubKeys} />
               )}
             </div>
           </div>
         );
       })}
+
+      {packageNodes.length > 0 && <OtherNodes nodes={packageNodes} />}
     </div>
   );
 }

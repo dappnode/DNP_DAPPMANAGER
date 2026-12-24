@@ -61,6 +61,7 @@ import { FullBackupInfo, FullBackupPendingBackup, FullBackupRestoreStatus, FullB
 import {
   DashboardSupportedNetwork,
   NodeStatusByNetwork,
+  PackageNodeStatus,
   SignerStatus,
   ValidatorsNetworkData
 } from "./stakingDashboard.js";
@@ -328,6 +329,11 @@ export interface Routes {
    * Returns the node status for the given networks
    */
   nodeStatusGetByNetwork(kwargs: { networks: DashboardSupportedNetwork[] }): Promise<NodeStatusByNetwork>;
+
+  /**
+   * Returns the status of the nodes of other chains that installed packages declare with a status report
+   */
+  packageNodesStatusGet(): Promise<PackageNodeStatus[]>;
 
   /**
    * Get all the notifications
@@ -1050,6 +1056,7 @@ export const routesData: { [P in keyof Routes]: RouteData } = {
   fetchRegistry: {},
   fetchDnpRequest: {},
   nodeStatusGetByNetwork: {},
+  packageNodesStatusGet: {},
   notificationsSendCustom: {},
   notificationsGetAll: {},
   notificationsGetBanner: {},
