@@ -7,7 +7,12 @@ import { listPackageNoThrow } from "./list/index.js";
 import { getDockerTimeoutMax } from "./utils.js";
 import { logs } from "@dappnode/logger";
 import { ContainersStatus, InstalledPackageData, PackageContainer } from "@dappnode/types";
-import { getDockerComposePathSmart } from "@dappnode/utils";
+import { getDockerComposePathSmart, writeFileAtomic } from "@dappnode/utils";
+
+/** End of the error message if the `up` of an edited compose fails and the previous one is put back */
+export const COMPOSE_REVERTED = "Reverted the change";
+/** Same, if the package can't be started with the previous compose either */
+export const COMPOSE_REVERTED_NOT_STARTED = `${COMPOSE_REVERTED}, but the package could not be started again. Please, start it from its page`;
 
 interface ComposeUpArgs {
   dnpName: string;
@@ -22,18 +27,23 @@ interface ComposeUpArgs {
  *
  * @param containersStatus Services to start. Pass a function to read it once no other call is in
  * progress: while a call runs, a container that is being recreated looks like a stopped one
+ * @param editCompose Changes the compose file, once no other call is in progress: it must read the
+ * file itself. If the `up` fails, puts the previous file back and ups the same services again. The
+ * error message tells how that went
  * @param waitIfBusy If false, throws instead of waiting if there is a call in progress
  */
 export async function dockerComposeUpPackage({
   composeArgs,
   upAll,
   containersStatus: containersStatusArg,
+  editCompose,
   dockerComposeUpOptions,
   waitIfBusy
 }: {
   composeArgs: ComposeUpArgs;
   upAll: boolean;
   containersStatus?: ContainersStatus | (() => Promise<ContainersStatus>);
+  editCompose?: () => void;
   dockerComposeUpOptions?: DockerComposeUpOptions;
   waitIfBusy?: boolean;
 }): Promise<void> {
@@ -43,10 +53,7 @@ export async function dockerComposeUpPackage({
     throw Error(`No docker-compose found for ${dnpName} at ${composePath}`);
   }
 
-  const up = async (): Promise<void> => {
-    const containersStatus =
-      typeof containersStatusArg === "function" ? await containersStatusArg() : containersStatusArg;
-
+  const up = async (containersStatus?: ContainersStatus): Promise<void> => {
     // TODO: restartDappmanagerPatch should be placed here. Its not placed in this module
     // because it adds a lot of complexity to create a new module for it.
 
@@ -105,7 +112,37 @@ export async function dockerComposeUpPackage({
     }
   };
 
-  await withComposeLock(composePath, up, { waitIfBusy });
+  const editAndUp = async (): Promise<void> => {
+    // Read it before the first `up`: if that one fails it may leave created containers, which look like stopped ones
+    const containersStatus =
+      typeof containersStatusArg === "function" ? await containersStatusArg() : containersStatusArg;
+    if (!editCompose) return await up(containersStatus);
+
+    const previousCompose = fs.readFileSync(composePath, "utf8");
+    editCompose();
+    const editedCompose = fs.readFileSync(composePath, "utf8");
+
+    try {
+      await up(containersStatus);
+    } catch (e) {
+      // Not every write waits for its turn, e.g. the one of an install: do not undo the change of another
+      if (fs.readFileSync(composePath, "utf8") !== editedCompose) throw e;
+
+      logs.warn(`Error on up of ${dnpName}, reverting the change of its compose file`);
+      writeFileAtomic(composePath, previousCompose);
+      let outcome = COMPOSE_REVERTED;
+      try {
+        await up(containersStatus);
+      } catch (revertError) {
+        logs.error(`Error on up of ${dnpName} with its previous compose file`, revertError);
+        outcome = COMPOSE_REVERTED_NOT_STARTED;
+      }
+      e.message = `${e.message.trim()}. ${outcome}`;
+      throw e;
+    }
+  };
+
+  await withComposeLock(composePath, editAndUp, { waitIfBusy });
 }
 
 function readComposeServiceNames(composePath: string): string[] {

@@ -6,6 +6,14 @@ import { PackageEnvs } from "@dappnode/types";
 import { params } from "@dappnode/params";
 import { logs } from "@dappnode/logger";
 
+const retryFailedValueAfter = 24 * 60 * 60 * 1000; // 1 day
+
+/**
+ * Last value a package could not start with, by package and env. Some envs are set periodically,
+ * and each try recreates the containers of the package
+ */
+const failedValues = new Map<string, { value: string; failedAt: number }>();
+
 /**
  * Find, update and restart all the dappnode packages that contains the given global env.
  *
@@ -53,6 +61,12 @@ export async function updatePkgsWithGlobalEnvs(globalEnvKey: string, globEnvValu
     if (!needsUpdate) {
       continue;
     }
+    const failedKey = `${pkg.dnpName} ${globalEnvKey}`;
+    const failed = failedValues.get(failedKey);
+    if (failed?.value === globEnvValue && Date.now() - failed.failedAt < retryFailedValueAfter) {
+      logs.debug(`${pkg.dnpName} could not start with ${globalEnvKey}=${globEnvValue}, not trying again yet`);
+      continue;
+    }
     const environmentByService: {
       [serviceName: string]: PackageEnvs;
     } = environmentsByService.reduce((acc, curr) => ({ ...acc, ...curr }), {});
@@ -61,6 +75,7 @@ export async function updatePkgsWithGlobalEnvs(globalEnvKey: string, globEnvValu
       dnpName: pkg.dnpName,
       environmentByService
     }).catch((err) => {
+      failedValues.set(failedKey, { value: globEnvValue, failedAt: Date.now() });
       logs.error(`Error updating ${pkg.dnpName} with global env ${globalEnvKey}=${globEnvValue}`);
       logs.error(err);
     });
@@ -83,16 +98,18 @@ async function packageSetEnvironment({
   if (!environmentByService) throw Error("kwarg environment must be defined");
 
   const dnp = await listPackage({ dnpName });
-  const compose = new ComposeFileEditor(dnp.dnpName, dnp.isCore);
-  const services = compose.services();
+  const editCompose = (): void => {
+    const compose = new ComposeFileEditor(dnp.dnpName, dnp.isCore);
+    const services = compose.services();
 
-  for (const [serviceName, environment] of Object.entries(environmentByService)) {
-    const service = services[serviceName];
-    if (!service) throw Error(`No service ${serviceName} in dnp ${dnpName}`);
-    service.mergeEnvs(environment);
-  }
+    for (const [serviceName, environment] of Object.entries(environmentByService)) {
+      const service = services[serviceName];
+      if (!service) throw Error(`No service ${serviceName} in dnp ${dnpName}`);
+      service.mergeEnvs(environment);
+    }
 
-  compose.write();
+    compose.write();
+  };
 
   // Packages sharing PID or must be recreated:
   // - Packages sharing PID must be recreated to ensure startup order
@@ -100,8 +117,9 @@ async function packageSetEnvironment({
     composeArgs: { dnpName },
     upAll: false,
     containersStatus: () => getContainersStatus({ dnpName }),
+    editCompose,
     dockerComposeUpOptions: {
-      forceRecreate: packageInstalledHasPid(compose.compose)
+      forceRecreate: packageInstalledHasPid(new ComposeFileEditor(dnp.dnpName, dnp.isCore).compose)
     }
   });
   // Emit packages update

@@ -2,8 +2,13 @@ import { eventBus } from "@dappnode/eventbus";
 import { params } from "@dappnode/params";
 import { ComposeFileEditor } from "@dappnode/dockercompose";
 import { PortMapping } from "@dappnode/types";
-import { mapValues, once } from "lodash-es";
-import { getContainersStatus, dockerComposeUpPackage, listPackage } from "@dappnode/dockerapi";
+import {
+  COMPOSE_REVERTED,
+  COMPOSE_REVERTED_NOT_STARTED,
+  getContainersStatus,
+  dockerComposeUpPackage,
+  listPackage
+} from "@dappnode/dockerapi";
 import { packageInstalledHasPid } from "@dappnode/utils";
 
 /**
@@ -25,54 +30,43 @@ export async function packageSetPortMappings({
 
   const dnp = await listPackage({ dnpName });
 
-  const compose = new ComposeFileEditor(dnp.dnpName, dnp.isCore);
-  const services = compose.services();
-  const previousPortMappings = mapValues(services, (service) => service.getPortMappings());
+  const editCompose = (): void => {
+    const compose = new ComposeFileEditor(dnp.dnpName, dnp.isCore);
+    const services = compose.services();
 
-  for (const [serviceName, portMappings] of Object.entries(portMappingsByService)) {
-    const service = services[serviceName];
-    if (!service) throw Error(`No service ${serviceName} in dnp ${dnpName}`);
-    if (options && options.merge) service.mergePortMapping(portMappings);
-    else service.setPortMapping(portMappings);
-  }
+    for (const [serviceName, portMappings] of Object.entries(portMappingsByService)) {
+      const service = services[serviceName];
+      if (!service) throw Error(`No service ${serviceName} in dnp ${dnpName}`);
+      if (options && options.merge) service.mergePortMapping(portMappings);
+      else service.setPortMapping(portMappings);
+    }
 
-  compose.write();
-
-  // Read it only once, before the first `up`: if that one fails it may leave containers created
-  const containersStatus = once(() => getContainersStatus({ dnpName }));
-
-  const dockerComposeUpOptions = (packageInstalledHasPid(compose.compose) && { forceRecreate: true }) || {};
+    compose.write();
+  };
 
   try {
     await dockerComposeUpPackage({
       composeArgs: { dnpName },
       upAll: false,
-      containersStatus,
-      dockerComposeUpOptions
+      containersStatus: () => getContainersStatus({ dnpName }),
+      editCompose,
+      dockerComposeUpOptions: {
+        forceRecreate: packageInstalledHasPid(new ComposeFileEditor(dnp.dnpName, dnp.isCore).compose)
+      }
     });
   } catch (e) {
     if (e.message.toLowerCase().includes("port is already allocated")) {
-      // Rollback port mappings are re-up
-      for (const [serviceName, portMappings] of Object.entries(previousPortMappings))
-        if (services[serviceName]) services[serviceName].setPortMapping(portMappings);
-      compose.write();
-
-      await dockerComposeUpPackage({
-        composeArgs: { dnpName },
-        upAll: false,
-        containersStatus,
-        dockerComposeUpOptions
-      });
-
       // Try to get the port colliding from the error
       const ipAndPort = (e.message.match(/(?:Bind for)(.+)(?:failed: port is already allocated)/) || [])[1];
-      const collidingPortNumber = (ipAndPort || "").split(":")[1] || "";
+      const collidingPortNumber = (ipAndPort || "").trim().split(":")[1] || "";
+
+      const outcome = [COMPOSE_REVERTED_NOT_STARTED, COMPOSE_REVERTED].find((text) => e.message.includes(text));
 
       // Throw error
       throw Error(
-        `${
-          collidingPortNumber ? `Port ${collidingPortNumber} is already mapped` : "Port collision"
-        }. Reverted port mapping update`
+        [collidingPortNumber ? `Port ${collidingPortNumber} is already mapped` : "Port collision", outcome]
+          .filter(Boolean)
+          .join(". ")
       );
     }
     // Any other error must reach the caller: the new port mappings were not applied
