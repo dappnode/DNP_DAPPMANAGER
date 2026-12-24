@@ -68,13 +68,19 @@ const providers = new MultiUrlJsonRpcProvider(
     {
       url: "http://execution.mainnet.dncore.dappnode:8545",
       beaconchainUrl: "http://beacon-chain.mainnet.dncore.dappnode:3500",
+      label: "Local node",
       type: "local"
     },
-    { url: params.ETH_MAINNET_RPC_URL_REMOTE, type: "remote" }
+    {
+      url: params.ETH_MAINNET_RPC_URL_REMOTE,
+      label: "Dappnode fallback",
+      type: "remote",
+      headers: {
+        ["x-dappmanager-version"]: `${versionData.data.version}-${db.versionData.get().commit?.slice(0, 8)}`
+      }
+    }
   ],
-  {
-    ["x-dappmanager-version"]: `${versionData.data.version}-${db.versionData.get().commit?.slice(0, 8)}`
-  }
+  { log: (level, message) => logs[level](message) }
 );
 
 // Required db to be initialized
@@ -121,7 +127,15 @@ export const signer = new Signer(dappnodeInstaller);
 // Execute migrations
 executeMigrations().catch((e) => logs.error("Error on executeMigrations", e));
 // Start daemons
-startDaemons(dappnodeInstaller, execution, consensus, signer, mevBoost, controller.signal);
+startDaemons(
+  dappnodeInstaller,
+  execution,
+  consensus,
+  signer,
+  mevBoost,
+  () => providers.checkEndpoints(),
+  controller.signal
+);
 
 if (!params.DISABLE_HOST_SCRIPTS) {
   Promise.all([
