@@ -19,7 +19,6 @@ export async function connectPkgContainers({
   bindIp: string;
 }): Promise<void> {
   const network = docker.getNetwork(networkName);
-  const composeServices = new ComposeFileEditor(pkg.dnpName, pkg.isCore).services();
   for (const container of pkg.containers) {
     const { containerName, serviceName } = container;
     const defaultAliases = getPrivateNetworkAliases(
@@ -31,9 +30,13 @@ export async function connectPkgContainers({
       networkName
     );
     // The compose file may have more aliases, i.e. the ones of the stakers. Docker compose
-    // also adds the service name, which is not in the compose file
-    const composeAliases = composeServices[serviceName]?.getNetworks()[networkName]?.aliases ?? [];
-    const aliases = uniq([serviceName, ...defaultAliases, ...composeAliases]);
+    // also adds the service name, which is not in the compose file.
+    // Read it right before connecting: a change of the staker configuration moves aliases to another package
+    const getAliases = (): string[] => {
+      const composeServices = new ComposeFileEditor(pkg.dnpName, pkg.isCore).services();
+      const composeAliases = composeServices[serviceName]?.getNetworks()[networkName]?.aliases ?? [];
+      return uniq([serviceName, ...defaultAliases, ...composeAliases]);
+    };
 
     // Special handling for bind and dappmanager containers
     const isBindContainer = containerName === params.bindContainerName;
@@ -44,7 +47,7 @@ export async function connectPkgContainers({
         network,
         containerName,
         containerIp: bindIp,
-        aliases
+        aliases: getAliases()
       }).catch((error) =>
         logs.error(`Failed to connect special container ${containerName} to network ${network.id}: ${error.message}`)
       );
@@ -55,7 +58,7 @@ export async function connectPkgContainers({
         network,
         containerName,
         containerIp: dappmanagerIp,
-        aliases
+        aliases: getAliases()
       }).catch((error) =>
         logs.error(`Failed to connect special container ${containerName} to network ${network.id}: ${error.message}`)
       );
@@ -68,7 +71,7 @@ export async function connectPkgContainers({
     await network
       .connect({
         Container: containerName,
-        EndpointConfig: { Aliases: aliases }
+        EndpointConfig: { Aliases: getAliases() }
       })
       .catch((error) => {
         logs.error(`Failed to connect container ${containerName} to network ${network.id}: ${error.message}`);

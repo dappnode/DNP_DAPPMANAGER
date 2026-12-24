@@ -120,6 +120,7 @@ export class Consensus extends StakerComponent {
       const isInstalled = await this.isPackageInstalled(currentConsensusDnpName);
 
       if (!isInstalled) {
+        if (this.isSelectionOutdated(network, currentConsensusDnpName, this.DbHandlers[network].get())) return;
         // update status in db
         this.DbHandlers[network].set(undefined);
         return;
@@ -127,7 +128,10 @@ export class Consensus extends StakerComponent {
 
       const userSettings = await this.getUserSettings(network, currentConsensusDnpName);
 
-      if (await this.isHeldStoppedByRestore(currentConsensusDnpName)) {
+      const isHeldStopped = await this.isHeldStoppedByRestore(currentConsensusDnpName);
+      if (this.isSelectionOutdated(network, currentConsensusDnpName, this.DbHandlers[network].get())) return;
+
+      if (isHeldStopped) {
         logs.info(`${currentConsensusDnpName} is held stopped by a full backup restore, not starting it`);
       } else {
         await this.setStakerPkgConfig({ dnpName: currentConsensusDnpName, isInstalled, userSettings });

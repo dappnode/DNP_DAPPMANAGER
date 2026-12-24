@@ -1,6 +1,6 @@
 import { Network } from "@dappnode/types";
 
-/** After this time a change is considered stuck, and no longer reported as in progress */
+/** After this time a change is considered stuck, see `isStakerConfigChangeRecent` */
 const CHANGE_TIMEOUT = 30 * 60 * 1000; // 30 minutes
 
 /** Kept in memory: a change does not continue after a dappmanager restart */
@@ -20,6 +20,12 @@ export function flagStakerConfigChange(network: Network): () => void {
   };
 }
 
+/** Has no time limit: a change lasts as long as the download of the new clients */
 export function isStakerConfigChanging(network: Network): boolean {
+  return [...changes].some((change) => change.network === network);
+}
+
+/** Same as `isStakerConfigChanging`, but ignores the changes that may be stuck */
+export function isStakerConfigChangeRecent(network: Network): boolean {
   return [...changes].some((change) => change.network === network && Date.now() - change.startedAt < CHANGE_TIMEOUT);
 }

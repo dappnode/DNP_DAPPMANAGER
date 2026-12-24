@@ -90,6 +90,7 @@ export class Execution extends StakerComponent {
       const isInstalled = await this.isPackageInstalled(currentExecutionDnpName);
 
       if (!isInstalled) {
+        if (this.isSelectionOutdated(network, currentExecutionDnpName, this.DbHandlers[network].get())) return;
         // update status in db
         this.DbHandlers[network].set(undefined);
         return;
@@ -97,7 +98,10 @@ export class Execution extends StakerComponent {
 
       const userSettings = await this.getUserSettings(network, currentExecutionDnpName);
 
-      if (await this.isHeldStoppedByRestore(currentExecutionDnpName)) {
+      const isHeldStopped = await this.isHeldStoppedByRestore(currentExecutionDnpName);
+      if (this.isSelectionOutdated(network, currentExecutionDnpName, this.DbHandlers[network].get())) return;
+
+      if (isHeldStopped) {
         logs.info(`${currentExecutionDnpName} is held stopped by a full backup restore, not starting it`);
       } else {
         await this.setStakerPkgConfig({ dnpName: currentExecutionDnpName, isInstalled, userSettings });

@@ -7,6 +7,7 @@ import { getIsInstalled, getIsUpdated, getIsRunning, fileToGatewayUrl } from "@d
 import { lt } from "semver";
 import { params } from "@dappnode/params";
 import * as db from "@dappnode/db";
+import { isStakerConfigChanging } from "./configChange.js";
 
 export class StakerComponent {
   protected dappnodeInstaller: DappnodeInstaller;
@@ -123,6 +124,21 @@ protected async getAll({
     if (!db.fullBackupRestoreHeldStopped.get().includes(dnpName)) return false;
     const dnp = await listPackageNoThrow({ dnpName });
     return !dnp?.containers.some((container) => container.running);
+  }
+
+  /**
+   * Whether the staker configuration is being changed, or has changed since the periodic call read the
+   * selected client. Such a call must check it right before it writes anything, with no `await` in
+   * between. Otherwise it brings back the client that the change has just stopped
+   */
+  protected isSelectionOutdated(
+    network: Network,
+    readDnpName?: string | null,
+    selectedDnpName?: string | null
+  ): boolean {
+    const isOutdated = isStakerConfigChanging(network) || readDnpName !== selectedDnpName;
+    if (isOutdated) logs.info(`Skipping staker package of ${network}: its staker configuration is being changed`);
+    return isOutdated;
   }
 
   protected getComposeRootNetworks(network: Network): NonNullable<UserSettings["networks"]>["rootNetworks"] {
