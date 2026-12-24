@@ -4,6 +4,7 @@ import { recreateContainersIfLegacyDns } from "./recreateContainersIfLegacyDns.j
 import { ensureCoreComposesHardcodedIpsRange } from "./ensureCoreComposesHardcodedIpsRange.js";
 import { determineIsDappnodeAws } from "./determineIsDappnodeAws.js";
 import { startMevBoostRelayMigration } from "./migrateMevBoostRelays.js";
+import { setPrysmValidatorRestartPolicy } from "./setPrysmValidatorRestartPolicy.js";
 import { Network } from "@dappnode/types";
 
 class MigrationError extends Error {
@@ -57,6 +58,11 @@ export async function executeMigrations(): Promise<void> {
       fn: () => startMevBoostRelayMigration(Network.Hoodi),
       migration: "stage existing Hoodi MEV-Boost relay choices for Brain",
       coreVersion: "0.2.131"
+    },
+    {
+      fn: setPrysmValidatorRestartPolicy,
+      migration: "set the restart policy of the Prysm validators to unless-stopped",
+      coreVersion: "0.2.133"
     }
   ];
 
