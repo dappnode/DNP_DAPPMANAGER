@@ -114,30 +114,30 @@ export class Consensus extends StakerComponent {
     return key;
   }
 
-  async persistSelectedConsensusIfInstalled(network: Network): Promise<void> {
+  /** Connects the selected client to the staker network, without starting it */
+  async repairSelectedConsensusNetworks(network: Network): Promise<void> {
     const currentConsensusDnpName = this.DbHandlers[network].get();
     if (currentConsensusDnpName) {
+      const isOutdated = (): boolean =>
+        this.isSelectionOutdated(network, currentConsensusDnpName, this.DbHandlers[network].get());
       const isInstalled = await this.isPackageInstalled(currentConsensusDnpName);
 
       if (!isInstalled) {
-        if (this.isSelectionOutdated(network, currentConsensusDnpName, this.DbHandlers[network].get())) return;
         // update status in db
-        this.DbHandlers[network].set(undefined);
+        if (!isOutdated()) await this.DbHandlers[network].set(undefined);
         return;
       }
 
-      const userSettings = await this.getUserSettings(network, currentConsensusDnpName);
+      const networks = await this.getNetworkSettings(network);
 
-      const isHeldStopped = await this.isHeldStoppedByRestore(currentConsensusDnpName);
-      if (this.isSelectionOutdated(network, currentConsensusDnpName, this.DbHandlers[network].get())) return;
-
-      if (isHeldStopped) {
-        logs.info(`${currentConsensusDnpName} is held stopped by a full backup restore, not starting it`);
+      if (await this.isHeldStoppedByRestore(currentConsensusDnpName)) {
+        logs.info(`${currentConsensusDnpName} is held stopped by a full backup restore, not connecting it`);
       } else {
-        await this.setStakerPkgConfig({ dnpName: currentConsensusDnpName, isInstalled, userSettings });
+        await this.repairStakerPkgNetworks({ dnpName: currentConsensusDnpName, networks, isOutdated });
       }
 
-      await this.DbHandlers[network].set(currentConsensusDnpName);
+      // Updates the packages that use the selection
+      if (!isOutdated()) await this.DbHandlers[network].set(currentConsensusDnpName);
     }
   }
 

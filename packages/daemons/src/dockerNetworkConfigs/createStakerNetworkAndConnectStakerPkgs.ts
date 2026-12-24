@@ -7,7 +7,7 @@ import { Network } from "@dappnode/types";
 /**
  * Creates the staker network and connects the staker packages to it, except those of a network whose
  * staker configuration is being changed: the change does it for the new clients, and the previous
- * ones are still selected until it ends
+ * ones are still selected until it ends. It does not start them
  */
 export async function createStakerNetworkAndConnectStakerPkgs(
   execution: Execution,
@@ -23,10 +23,10 @@ export async function createStakerNetworkAndConnectStakerPkgs(
     }
 
     const results = await Promise.allSettled([
-      execution.persistSelectedExecutionIfInstalled(network),
-      consensus.persistSelectedConsensusIfInstalled(network),
-      signer.persistSignerIfInstalledAndRunning(network),
-      mevBoost.persistMevBoostIfInstalledAndRunning(network)
+      execution.repairSelectedExecutionNetworks(network),
+      consensus.repairSelectedConsensusNetworks(network),
+      signer.repairSignerNetworks(network),
+      mevBoost.repairMevBoostNetworks(network)
     ]);
 
     const reasons = results.filter((result) => result.status === "rejected").map((result) => result.reason);

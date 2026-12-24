@@ -63,17 +63,18 @@ export class Signer extends StakerComponent {
     });
   }
 
-  async persistSignerIfInstalledAndRunning(network: Network): Promise<void> {
+  /** Connects the signer to the staker network if any of its services is running, without starting the others */
+  async repairSignerNetworks(network: Network): Promise<void> {
     const signerDnpName = Signer.CompatibleSigners[network].dnpName;
     const signerDnp = await listPackageNoThrow({ dnpName: signerDnpName });
     const isRunning = signerDnp?.containers.some((container) => container.running);
 
-    if (isRunning && !this.isSelectionOutdated(network)) {
-      const dnpName = Signer.CompatibleSigners[network].dnpName;
-      const userSettings = await this.getUserSettings(network);
-
-      await this.setStakerPkgConfig({ dnpName, isInstalled: true, userSettings });
-    }
+    if (isRunning)
+      await this.repairStakerPkgNetworks({
+        dnpName: signerDnpName,
+        networks: await this.getNetworkSettings(network),
+        isOutdated: () => this.isSelectionOutdated(network)
+      });
   }
 
   async setNewSigner(network: Network, newWeb3signerDnpName: string | null) {

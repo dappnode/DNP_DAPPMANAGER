@@ -1,4 +1,12 @@
-import { dockerComposeUpPackage, dockerContainerInspect, listPackageNoThrow, listPackages } from "@dappnode/dockerapi";
+import {
+  dockerComposeUpPackage,
+  dockerContainerInspect,
+  dockerNetworkConnect,
+  dockerNetworkReconnect,
+  listPackageNoThrow,
+  listPackages,
+  withComposeLock
+} from "@dappnode/dockerapi";
 import { ComposeFileEditor, parseServiceNetworks } from "@dappnode/dockercompose";
 import { DappnodeInstaller, packageGetData, packageInstall, startPendingServices } from "@dappnode/installer";
 import { logs } from "@dappnode/logger";
@@ -296,12 +304,11 @@ protected async getAll({
     userSettings: UserSettings,
     { isSelected = false }: { isSelected?: boolean } = {}
   ): Promise<void> {
-    await this.setStakerPkgConfig({
+    await this.applyStakerPkgConfig({
       dnpName,
       isInstalled: Boolean(await listPackageNoThrow({ dnpName })),
       isSelected,
-      userSettings,
-      waitIfBusy: true
+      userSettings
     });
     db.forgetServicesToStart(dnpName);
   }
@@ -385,14 +392,10 @@ protected async getAll({
   /**
    * Whether the staker configuration is being changed, or has changed since the periodic call read the
    * selected client. Such a call must check it right before it writes anything, with no `await` in
-   * between. Otherwise it brings back the client that the change has just stopped
+   * between. Otherwise it brings back the client that the change has just replaced
    */
-  protected isSelectionOutdated(
-    network: Network,
-    readDnpName?: string | null,
-    selectedDnpName?: string | null
-  ): boolean {
-    const isOutdated = isStakerConfigChanging(network) || readDnpName !== selectedDnpName;
+  protected isSelectionOutdated<T>(network: Network, readSelection?: T, currentSelection?: T): boolean {
+    const isOutdated = isStakerConfigChanging(network) || readSelection !== currentSelection;
     if (isOutdated) logs.info(`Skipping staker package of ${network}: its staker configuration is being changed`);
     return isOutdated;
   }
@@ -409,30 +412,105 @@ protected async getAll({
   }
 
   /**
-   * Set the staker pkg:
+   * Repairs the networks of an installed staker pkg, for the periodic calls:
+   * - adds the staker networks and aliases to the docker-compose file if they are missing
+   * - connects its containers to those networks with their aliases, also the stopped ones
+   *
+   * It never starts, stops or recreates a container: a pkg stopped by the user stays stopped.
+   *
+   * Throws `ComposeBusyError` if there is an operation in progress: it may be the one that stops
+   * the pkg because the user selects another client
+   *
+   * @param isOutdated Whether the pkg may no longer be the selected one, see `isSelectionOutdated`
+   */
+  protected async repairStakerPkgNetworks({
+    dnpName,
+    networks,
+    isOutdated
+  }: {
+    dnpName: string;
+    networks: UserSettings["networks"];
+    isOutdated: () => boolean;
+  }): Promise<void> {
+    const repair = async (): Promise<void> => {
+      if (isOutdated()) return;
+      const composeEditor = new ComposeFileEditor(dnpName, false);
+      composeEditor.applyUserSettings({ networks }, { dnpName });
+      if (composeEditor.dump() !== fs.readFileSync(composeEditor.composePath, "utf8")) composeEditor.write();
+
+      const pkg = await listPackageNoThrow({ dnpName });
+      for (const { containerName, serviceName } of pkg?.containers || []) {
+        const stakerNetworks = parseServiceNetworks(networks?.serviceNetworks?.[serviceName] || {});
+        for (const [networkName, { aliases = [] }] of Object.entries(stakerNetworks))
+          await this.connectToStakerNetwork({
+            dnpName,
+            containerName,
+            serviceName,
+            networkName,
+            aliases,
+            isOutdated
+          }).catch((e) => logs.error(`Error connecting ${containerName} to ${networkName}`, e));
+      }
+    };
+
+    await withComposeLock(getDockerComposePathSmart(dnpName), repair, { waitIfBusy: false });
+  }
+
+  /**
+   * Connects a container to a network as docker compose does: with the service name and the aliases
+   * of the docker-compose file. Does nothing if it's already connected with the staker aliases
+   */
+  private async connectToStakerNetwork({
+    dnpName,
+    containerName,
+    serviceName,
+    networkName,
+    aliases,
+    isOutdated
+  }: {
+    dnpName: string;
+    containerName: string;
+    serviceName: string;
+    networkName: string;
+    aliases: string[];
+    isOutdated: () => boolean;
+  }): Promise<void> {
+    // Not from the network: it only lists the containers that are running
+    const endpoint = (await dockerContainerInspect(containerName)).NetworkSettings.Networks[networkName];
+    if (endpoint && aliases.every((alias) => endpoint.Aliases?.includes(alias))) return;
+
+    if (isOutdated()) return;
+    // Read it now: a change of the staker configuration may have removed the network from the file
+    const service = new ComposeFileEditor(dnpName, false).services()[serviceName];
+    const composeNetwork = service?.getNetworks()[networkName];
+    if (!composeNetwork) return;
+
+    logs.info(`Connecting ${containerName} to ${networkName}`);
+    // The aliases of a connected container can't be changed
+    const connect = endpoint ? dockerNetworkReconnect : dockerNetworkConnect;
+    await connect(networkName, containerName, { Aliases: uniq([serviceName, ...(composeNetwork.aliases || [])]) });
+  }
+
+  /**
+   * Set the staker pkg, when the user selects it:
    * - ensures the staker pkg is installed
    * - connects the staker pkg to the staker network
    * - adds the staker network to the docker-compose file
-   * - starts the staker pkg
-   *
-   * @param waitIfBusy Only for user requests. The periodic calls must not wait for an operation in
-   * progress: it may be the one that stops the pkg because the user selects another client
+   * - starts the staker pkg, and recreates it if its settings changed
    */
-  protected async setStakerPkgConfig({
+  private async applyStakerPkgConfig({
     dnpName,
     isInstalled,
-    isSelected = false,
-    userSettings,
-    waitIfBusy = false
+    isSelected,
+    userSettings
   }: {
     dnpName: string;
     isInstalled: boolean;
-    isSelected?: boolean;
+    isSelected: boolean;
     userSettings: UserSettings;
-    waitIfBusy?: boolean;
   }): Promise<void> {
     if (isInstalled) {
-      await this.setInstalledStakerPkgConfig({ dnpName, isSelected, userSettings, waitIfBusy });
+      await this.applyInstalledStakerPkgConfig({ dnpName, isSelected, userSettings });
     } else {
       await packageInstall(this.dappnodeInstaller, {
         name: dnpName,
@@ -441,16 +519,14 @@ protected async getAll({
     }
   }
 
-  private async setInstalledStakerPkgConfig({
+  private async applyInstalledStakerPkgConfig({
     dnpName,
     isSelected,
-    userSettings,
-    waitIfBusy
+    userSettings
   }: {
     dnpName: string;
     isSelected: boolean;
     userSettings: UserSettings;
-    waitIfBusy: boolean;
   }): Promise<void> {
     const editCompose = (): void => {
       const composeEditor = new ComposeFileEditor(dnpName, false);
@@ -465,8 +541,7 @@ protected async getAll({
     editCompose();
     await dockerComposeUpPackage({
       composeArgs: { dnpName },
-      upAll: true,
-      waitIfBusy
+      upAll: true
       // dockerComposeUpOptions: { noRecreate: true }
     });
   }

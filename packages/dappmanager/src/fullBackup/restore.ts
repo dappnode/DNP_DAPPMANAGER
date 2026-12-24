@@ -639,8 +639,8 @@ class RestoreContext {
     const awaitsDataOrUser = plan.restoreData || (plan.validator && plan.action === "install");
     const start = this.startsAfterRestore(entry, plan.validator, installed);
     const startNow = !awaitsDataOrUser && start;
-    // Staker code must not start it either, see db.fullBackupRestoreHeldStopped.
-    // It never starts an unselected client, but it starts a selected one
+    // The staker daemon must leave it alone too, see db.fullBackupRestoreHeldStopped.
+    // It never touches an unselected client, but it connects a selected one
     // whenever it runs: one the backup recorded stopped stays held
     const heldStopped = !start && isSelectedStakerClient(dnpName, this.stakerSelectionsAfterRestore());
     holdStopped(dnpName, awaitsDataOrUser || heldStopped);

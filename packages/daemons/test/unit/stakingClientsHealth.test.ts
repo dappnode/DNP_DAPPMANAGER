@@ -2,8 +2,15 @@ import "mocha";
 import { expect } from "chai";
 import sinon from "sinon";
 import { Category, ContainerState, Network, Status } from "@dappnode/types";
-import { flagStakerConfigChange, isStakerConfigChangeRecent, isStakerConfigChanging } from "@dappnode/stakers";
-import { formatClientAlert } from "../../src/stakingClientsHealth/index.js";
+import {
+  Consensus,
+  Execution,
+  Signer,
+  flagStakerConfigChange,
+  isStakerConfigChangeRecent,
+  isStakerConfigChanging
+} from "@dappnode/stakers";
+import { formatClientAlert, getSelectedClients } from "../../src/stakingClientsHealth/index.js";
 import {
   ClientAlert,
   ClientContainer,
@@ -213,6 +220,33 @@ describe("daemons > stakingClientsHealth", () => {
         { type: "triggered", client: execution, reason: "stopped", services: ["geth"] },
         { type: "resolved", client: consensus }
       ]);
+    });
+  });
+
+  describe("getSelectedClients", () => {
+    it("Includes the clients of every network", async () => {
+      const component = (dnpName: string): unknown => ({
+        DbHandlers: Object.fromEntries(
+          Object.values(Network).map((network) => [network, { get: () => `${dnpName}-${network}` }])
+        ),
+        getSignerDnpName: (network: Network) => `${dnpName}-${network}`
+      });
+      const clients = getSelectedClients(
+        component("execution") as Execution,
+        component("consensus") as Consensus,
+        component("signer") as Signer
+      );
+      for (const network of Object.values(Network))
+        for (const role of ["execution", "consensus", "signer"])
+          expect(clients).to.deep.include({ network, role, dnpName: `${role}-${network}` });
+    });
+
+    it("Names every network", () => {
+      for (const network of Object.values(Network)) {
+        const client: SelectedClient = { network, role: "consensus", dnpName: consensus.dnpName };
+        const { body } = formatClientAlert({ type: "resolved", client });
+        expect(body).to.not.include(`staking on ${network}`);
+      }
     });
   });
 
