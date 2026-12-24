@@ -241,17 +241,15 @@ describe("daemons > stakingClientsHealth", () => {
   });
 
   describe("isStakerConfigChanging", () => {
-    it("Is true for that network until every change ends", () => {
-      const endFirst = flagStakerConfigChange(Network.Hoodi);
-      const endSecond = flagStakerConfigChange(Network.Hoodi);
-      expect(isStakerConfigChanging(Network.Mainnet)).to.equal(false);
-      endFirst();
+    it("Is true for that network until the change ends", () => {
+      const onChangeEnd = flagStakerConfigChange(Network.Hoodi);
       expect(isStakerConfigChanging(Network.Hoodi)).to.equal(true);
-      endSecond();
+      expect(isStakerConfigChanging(Network.Mainnet)).to.equal(false);
+      onChangeEnd();
       expect(isStakerConfigChanging(Network.Hoodi)).to.equal(false);
     });
 
-    it("Has no time limit, but a long change is no longer recent", () => {
+    it("Lasts as long as a slow download, but a long change is no longer recent", () => {
       const clock = sinon.useFakeTimers({ toFake: ["Date"] });
       const onChangeEnd = flagStakerConfigChange(Network.Hoodi);
       try {

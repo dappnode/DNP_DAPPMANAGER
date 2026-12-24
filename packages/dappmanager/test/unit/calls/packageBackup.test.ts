@@ -9,6 +9,7 @@ import { docker } from "@dappnode/dockerapi";
 import { params } from "@dappnode/params";
 import { backupGet } from "../../../src/calls/backupGet.js";
 import { backupRestore } from "../../../src/calls/backupRestore.js";
+import { disconnectDocker } from "../../../../dockerApi/test/disconnectDocker.js";
 import { dockerApiResponseContainers } from "../../../../dockerApi/test/unit/dockerApiSamples/containers.js";
 
 describe("calls / backupGet and backupRestore", () => {
@@ -21,10 +22,12 @@ describe("calls / backupGet and backupRestore", () => {
   ];
   /** Paths that exist in the container */
   let existing: string[];
+  let reconnectDocker: () => void;
 
   beforeEach(() => {
     fs.mkdirSync(params.TEMP_TRANSFER_DIR, { recursive: true });
     existing = ["/data/config.json"];
+    reconnectDocker = disconnectDocker();
     sinon.stub(docker, "listContainers").resolves([
       {
         ...dockerApiResponseContainers[0],
@@ -58,7 +61,9 @@ describe("calls / backupGet and backupRestore", () => {
 
   afterEach(() => {
     sinon.restore();
+    reconnectDocker();
     db.clearCacheDb();
+    db.clearMainDb();
     fs.rmSync(params.TEMP_TRANSFER_DIR, { recursive: true, force: true });
   });
 
@@ -76,6 +81,16 @@ describe("calls / backupGet and backupRestore", () => {
     uploadBackup(fileId);
     const restored = await backupRestore({ dnpName, backup, fileId });
     expect(restored.failedItems).to.deep.equal([{ name: "keystore", reason: "keystore not found in the backup file" }]);
+  });
+
+  it("leaves a stopped package stopped after restoring its data", async () => {
+    db.pendingStarts.set(dnpName, { services: ["main"], reason: "switch", newClient: "other.dnp.dappnode.eth" });
+    const { fileId } = await backupGet({ dnpName, backup });
+    expect(db.pendingStarts.get(dnpName)?.services).to.deep.equal(["main"]);
+
+    uploadBackup(fileId);
+    await backupRestore({ dnpName, backup, fileId });
+    expect(db.pendingStarts.get(dnpName)).to.equal(undefined);
   });
 
   it("returns no failed items if all were copied", async () => {

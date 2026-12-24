@@ -7,6 +7,7 @@ import tar from "tar-stream";
 import { expect } from "chai";
 import sinon from "sinon";
 import * as db from "@dappnode/db";
+import { flagPackagesAreInstalling, flagPackagesAreNotInstalling } from "@dappnode/installer";
 import { params } from "@dappnode/params";
 import { FullBackupManifest, FullBackupProgress, InstalledPackageData, PackageContainer } from "@dappnode/types";
 import {
@@ -16,7 +17,7 @@ import {
   MANIFEST_ARCHIVE_PATH
 } from "../../../src/fullBackup/create.js";
 import { createDecryptStream, EncryptOptions } from "../../../src/fullBackup/format.js";
-import { canStopForBackup } from "../../../src/fullBackup/packageStop.js";
+import { canStopForBackup, stopPackageForBackup } from "../../../src/fullBackup/packageStop.js";
 
 const fast: EncryptOptions = { kdf: { log2N: 14, r: 8, p: 1 } };
 const password = "backup password 123";
@@ -360,6 +361,88 @@ describe("fullBackup / createFullBackup", () => {
       expect((e as Error).message).to.match(/Unsupported scrypt cost/);
     }
     expect(events).to.deep.equal([`stop ${dnpName}`, "copy /data/keys", `restart ${dnpName}`]);
+  });
+
+  describe("a validator that is stopped, and that the dappmanager has to start again", () => {
+    const validators = ["ssv.dnp.dappnode.eth", "obol-hoodi.dnp.dappnode.eth", "anchor.dnp.dappnode.eth"];
+    const all = [dnpName, ...validators];
+    const recorded = (): string[] => Object.keys(db.pendingStarts.getInterrupted());
+    const stoppedContainers = [{ ...container, running: false, state: "exited" }] as PackageContainer[];
+    const stoppedDeps: FullBackupDeps = {
+      ...deps,
+      listPackages: async () => all.map((name) => ({ ...pkg, dnpName: name, containers: stoppedContainers })),
+      stopForBackup: (p, options) =>
+        stopPackageForBackup(
+          p,
+          { composeStop: async () => "", composeStart: async () => "", listPackage: async () => p },
+          options
+        )
+    };
+
+    beforeEach(() => {
+      for (const name of all) {
+        db.pendingStarts.set(name, { services: ["main"], reason: "switch", newClient: "other.dnp.dappnode.eth" });
+        db.pendingStarts.setInterrupted(name);
+        if (name === dnpName) continue;
+        fs.mkdirSync(path.join(params.REPO_DIR, name), { recursive: true });
+        fs.writeFileSync(
+          path.join(params.REPO_DIR, name, "dappnode_package.json"),
+          JSON.stringify({ name, version: "1.2.3", backup: [{ name: "keys", path: "/data/keys" }] })
+        );
+      }
+      // The first package, which is not a validator
+      writeManifest([{ name: "config", path: "/data/config" }]);
+    });
+    afterEach(() => {
+      for (const name of validators) fs.rmSync(path.join(params.REPO_DIR, name), { recursive: true, force: true });
+    });
+
+    it("is not started again when moving to another node, since its data is copied", async () => {
+      const recordedAtCopy: string[][] = [];
+      const result = await createFullBackup({
+        password,
+        keepValidatorsStopped: true,
+        encryptOptions: fast,
+        deps: {
+          ...stoppedDeps,
+          getArchive: async () => {
+            recordedAtCopy.push(recorded());
+            return Readable.from([Buffer.from("TAR-BYTES")]);
+          }
+        }
+      });
+      expect(result.stoppedValidators).to.have.members(validators);
+      expect(recordedAtCopy).to.deep.equal([all, ...validators.map((_, i) => [dnpName, ...validators.slice(i + 1)])]);
+      // The rest of the packages still are
+      expect(recorded()).to.deep.equal([dnpName]);
+    });
+
+    it("is not touched while it's being updated, and the backup is refused", async () => {
+      flagPackagesAreInstalling([validators[1]]);
+      const error = await createFullBackup({
+        password,
+        keepValidatorsStopped: true,
+        encryptOptions: fast,
+        deps: stoppedDeps
+      }).catch((e) => e);
+      flagPackagesAreNotInstalling([validators[1]]);
+      expect(error?.message).to.include(`${validators[1]} is being installed or updated`);
+      expect(recorded()).to.have.members(all);
+    });
+
+    it("is still started again if the backup is not to move, or if it fails", async () => {
+      await createFullBackup({ password, encryptOptions: fast, deps: stoppedDeps });
+      expect(recorded()).to.have.members(all);
+
+      const error = await createFullBackup({
+        password,
+        keepValidatorsStopped: true,
+        encryptOptions: { kdf: { log2N: 99, r: 8, p: 1 } },
+        deps: stoppedDeps
+      }).catch((e) => e);
+      expect(error?.message).to.match(/Unsupported scrypt cost/);
+      expect(recorded()).to.have.members(all);
+    });
   });
 
   it("names the validators that could not be restarted after a failed backup", async () => {

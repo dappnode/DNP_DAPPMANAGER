@@ -5,6 +5,7 @@ import tar from "tar-stream";
 import * as db from "@dappnode/db";
 import { params } from "@dappnode/params";
 import { logs } from "@dappnode/logger";
+import { isStakerConfigChanging } from "@dappnode/stakers";
 import {
   FullBackupHttpsMappings,
   FullBackupManifest,
@@ -15,6 +16,7 @@ import {
   FullBackupRestoreStep,
   InstalledPackageData,
   Manifest,
+  Network,
   UserSettings
 } from "@dappnode/types";
 import { mainDbIncludedKeys, cacheDbIncludedKeys, nexusDbIncludedKeys, pickKeys } from "./dbKeys.js";
@@ -556,6 +558,10 @@ class RestoreContext {
       values[key] = value;
     }
     if (Object.keys(values).length === 0) return;
+    // It would store its own clients at the end, next to the restored ones
+    const changing = Object.values(Network).filter(isStakerConfigChanging);
+    if (changing.length > 0)
+      throw Error(`The staker configuration of ${changing.join(", ")} is being changed. Select its clients in Stakers`);
     db.writeMainDbKeysRaw(values);
     this.deps.refreshGlobalEnvFile();
     // The packages were installed before these selections existed
@@ -594,6 +600,8 @@ class RestoreContext {
   private async restorePackage(dnpName: string): Promise<void> {
     const plan = this.job.packagePlans.find((p) => p.dnpName === dnpName);
     if (!plan) throw Error(`No restore plan for ${dnpName}`);
+    // The restore decides whether the package is started
+    db.forgetServicesToStart(dnpName);
     const installed = (await this.deps.listPackages()).find((p) => p.dnpName === dnpName);
 
     if (plan.action === "remove") {

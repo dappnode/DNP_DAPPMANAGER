@@ -14,6 +14,7 @@ describe("fullBackup / isValidatorPackage", () => {
       "holesky-obol.dnp.dappnode.eth",
       "ssv.dnp.dappnode.eth",
       "ssv-hoodi.dnp.dappnode.eth",
+      "anchor-hoodi.dnp.dappnode.eth",
       "stakewise.dnp.dappnode.eth",
       "rocketpool.dnp.dappnode.eth",
       "rocketpool-testnet.public.dappnode.eth",

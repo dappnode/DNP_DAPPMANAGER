@@ -70,7 +70,7 @@ export class Signer extends StakerComponent {
 
     if (isRunning && !this.isSelectionOutdated(network)) {
       const dnpName = Signer.CompatibleSigners[network].dnpName;
-      const userSettings = this.getUserSettings(network);
+      const userSettings = await this.getUserSettings(network);
 
       await this.setStakerPkgConfig({ dnpName, isInstalled: true, userSettings });
     }
@@ -79,31 +79,33 @@ export class Signer extends StakerComponent {
   async setNewSigner(network: Network, newWeb3signerDnpName: string | null) {
     await super.setNew({
       newStakerDnpName: newWeb3signerDnpName,
-      dockerNetworkName: params.DOCKER_STAKER_NETWORKS[network],
+      network,
       fullnodeAliases: [`signer.${network}.dncore.dappnode`],
       compatibleClients: [Signer.CompatibleSigners[network]],
-      userSettings: this.getUserSettings(network),
+      userSettings: await this.getUserSettings(network),
       prevClient: Signer.CompatibleSigners[network].dnpName
     });
   }
 
-  private getUserSettings(network: Network): UserSettings {
+  private async getUserSettings(network: Network): Promise<UserSettings> {
+    return { networks: await this.getNetworkSettings(network) };
+  }
+
+  protected async getNetworkSettings(network: Network): Promise<UserSettings["networks"]> {
     const serviceName = "web3signer";
 
     return {
-      networks: {
-        rootNetworks: this.getComposeRootNetworks(network),
-        serviceNetworks: {
-          [serviceName]: {
-            [params.DOCKER_STAKER_NETWORKS[network]]: {
-              aliases: [`${serviceName}.${network}.staker.dappnode`, `signer.${network}.staker.dappnode`]
-            },
-            [params.DOCKER_PRIVATE_NETWORK_NAME]: {
-              aliases: [`${serviceName}.${network}.dncore.dappnode`, `signer.${network}.dncore.dappnode`]
-            },
-            [params.DOCKER_PRIVATE_NETWORK_NEW_NAME]: {
-              aliases: [`${serviceName}.${network}.dappnode.private`, `signer.${network}.dappnode.private`]
-            }
+      rootNetworks: this.getComposeRootNetworks(network),
+      serviceNetworks: {
+        [serviceName]: {
+          [params.DOCKER_STAKER_NETWORKS[network]]: {
+            aliases: [`${serviceName}.${network}.staker.dappnode`, `signer.${network}.staker.dappnode`]
+          },
+          [params.DOCKER_PRIVATE_NETWORK_NAME]: {
+            aliases: [`${serviceName}.${network}.dncore.dappnode`, `signer.${network}.dncore.dappnode`]
+          },
+          [params.DOCKER_PRIVATE_NETWORK_NEW_NAME]: {
+            aliases: [`${serviceName}.${network}.dappnode.private`, `signer.${network}.dappnode.private`]
           }
         }
       }

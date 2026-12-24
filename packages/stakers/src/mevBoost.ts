@@ -43,6 +43,11 @@ export class MevBoost extends StakerComponent {
     super(dappnodeInstaller);
   }
 
+  /** Undefined if there is none for the network */
+  getMevBoostDnpName(network: Network): string | undefined {
+    return MevBoost.CompatibleMevBoost[network]?.dnpName;
+  }
+
   async getAllMevBoost(network: Network): Promise<StakerItem[]> {
     const mevBoostDnpName = MevBoost.CompatibleMevBoost[network]?.dnpName;
     return await super.getAll({
@@ -75,7 +80,7 @@ export class MevBoost extends StakerComponent {
         return;
       }
 
-      const userSettings = this.getUserSettings(network, null);
+      const userSettings = await this.getUserSettings(network, null);
 
       await this.setStakerPkgConfig({
         dnpName: mevBoostDnpName,
@@ -91,10 +96,10 @@ export class MevBoost extends StakerComponent {
     const compatibleMevBoost = MevBoost.CompatibleMevBoost[network];
     await super.setNew({
       newStakerDnpName: newMevBoostDnpName,
-      dockerNetworkName: params.DOCKER_STAKER_NETWORKS[network],
+      network,
       fullnodeAliases: [`mev-boost.${network}.dncore.dappnode`],
       compatibleClients: compatibleMevBoost ? [compatibleMevBoost] : null,
-      userSettings: newMevBoostDnpName ? this.getUserSettings(network, newRelays) : {},
+      userSettings: newMevBoostDnpName ? await this.getUserSettings(network, newRelays) : {},
       prevClient: compatibleMevBoost ? compatibleMevBoost.dnpName : null
     });
     // persist on db
@@ -102,7 +107,7 @@ export class MevBoost extends StakerComponent {
       await this.DbHandlers[network].set(newMevBoostDnpName ? true : false);
   }
 
-  private getUserSettings(network: Network, newRelays: string[] | null): UserSettings {
+  private async getUserSettings(network: Network, newRelays: string[] | null): Promise<UserSettings> {
     const mevBoostServiceName = "mev-boost";
 
     const userSettings: UserSettings = {
@@ -118,13 +123,13 @@ export class MevBoost extends StakerComponent {
           }
         }
         : {},
-      networks: this.getStakerNetworkSettings(network)
+      networks: await this.getNetworkSettings(network)
     };
 
     return userSettings;
   }
 
-  private getStakerNetworkSettings(network: Network): UserSettings["networks"] {
+  protected async getNetworkSettings(network: Network): Promise<UserSettings["networks"]> {
     const mevBoostServiceName = "mev-boost";
 
     return {
