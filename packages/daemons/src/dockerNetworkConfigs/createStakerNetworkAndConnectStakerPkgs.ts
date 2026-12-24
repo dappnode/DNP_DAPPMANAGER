@@ -1,11 +1,13 @@
 import { ComposeBusyError, docker } from "@dappnode/dockerapi";
 import { params } from "@dappnode/params";
 import { logs } from "@dappnode/logger";
-import { Execution, Consensus, Signer, MevBoost } from "@dappnode/stakers";
+import { Execution, Consensus, Signer, MevBoost, isStakerConfigChanging } from "@dappnode/stakers";
 import { Network } from "@dappnode/types";
 
 /**
- * Creates the staker network and connects the staker packages to it
+ * Creates the staker network and connects the staker packages to it, except those of a network whose
+ * staker configuration is being changed: the change does it for the new clients, and the previous
+ * ones are still selected until it ends
  */
 export async function createStakerNetworkAndConnectStakerPkgs(
   execution: Execution,
@@ -15,6 +17,11 @@ export async function createStakerNetworkAndConnectStakerPkgs(
 ): Promise<void> {
   for (const network of Object.values(Network)) {
     await createDockerStakerNetwork(params.DOCKER_STAKER_NETWORKS[network]);
+    if (isStakerConfigChanging(network)) {
+      logs.info(`Skipping staker packages of ${network}: its staker configuration is being changed`);
+      continue;
+    }
+
     const results = await Promise.allSettled([
       execution.persistSelectedExecutionIfInstalled(network),
       consensus.persistSelectedConsensusIfInstalled(network),

@@ -4,7 +4,7 @@ import { packageIsInstalling } from "@dappnode/installer";
 import { logs } from "@dappnode/logger";
 import { notifications } from "@dappnode/notifications";
 import { params } from "@dappnode/params";
-import { Consensus, Execution, Signer, isStakerConfigChanging } from "@dappnode/stakers";
+import { Consensus, Execution, Signer, isStakerConfigChangeRecent } from "@dappnode/stakers";
 import {
   Category,
   InstalledPackageData,
@@ -54,7 +54,7 @@ function isPaused({ network, dnpName }: SelectedClient, dnp?: InstalledPackageDa
   const isDiskFull = Object.values(db.diskUsageThreshold.getAll()).some(Boolean);
   const isHeldByRestore =
     db.fullBackupRestoreHeldStopped.get().includes(dnpName) && !dnp?.containers.some((c) => c.running);
-  return isDiskFull || isHeldByRestore || packageIsInstalling(dnpName) || isStakerConfigChanging(network);
+  return isDiskFull || isHeldByRestore || packageIsInstalling(dnpName) || isStakerConfigChangeRecent(network);
 }
 
 async function getClientContainer({ containerId, serviceName, state }: PackageContainer): Promise<ClientContainer> {

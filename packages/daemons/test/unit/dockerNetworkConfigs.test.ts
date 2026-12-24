@@ -11,6 +11,7 @@ import { docker } from "@dappnode/dockerapi";
 import { setBindAndDappmanagerFirst, shouldEnsureContainers } from "../../src/dockerNetworkConfigs/index.js";
 import { connectPkgContainers } from "../../src/dockerNetworkConfigs/connectPkgContainers.js";
 import { writeDockerNetworkConfig } from "../../src/dockerNetworkConfigs/writeDockerNetworkConfig.js";
+import { disconnectDocker } from "../../../dockerApi/test/disconnectDocker.js";
 
 function mockPackage(dnpName: string): InstalledPackageDataApiReturn {
   return { ...mockContainer, dnpName, containers: [{ ...mockContainer, dnpName }], updateAvailable: null };
@@ -67,6 +68,7 @@ describe("daemons > dockerNetworkConfigs", () => {
         containerName: `DAppNodePackage-${serviceName}.${dnpName}`
       }))
     };
+    let reconnectDocker: () => void;
     let testDir: string;
     let connectCalls: { Container: string; EndpointConfig: { Aliases: string[] } }[];
 
@@ -85,6 +87,7 @@ describe("daemons > dockerNetworkConfigs", () => {
 
     beforeEach(() => {
       connectCalls = [];
+      reconnectDocker = disconnectDocker();
       testDir = fs.mkdtempSync(path.join(os.tmpdir(), "docker-network-configs-"));
       params.REPO_DIR = testDir;
       const composePath = ComposeEditor.getComposePath(dnpName, false);
@@ -121,6 +124,7 @@ networks:
 
     afterEach(() => {
       docker.getNetwork = originalGetNetwork;
+      reconnectDocker();
       params.REPO_DIR = originalRepoDir;
       fs.rmSync(testDir, { recursive: true, force: true });
     });
@@ -140,6 +144,27 @@ networks:
           Container: `DAppNodePackage-validator.${dnpName}`,
           EndpointConfig: { Aliases: ["validator", "validator.lighthouse.dappnode"] }
         }
+      ]);
+    });
+
+    it("Uses the aliases that the compose file has when the container is connected", async () => {
+      mockNetwork([]);
+      const network = docker.getNetwork(networkName);
+      const composePath = ComposeEditor.getComposePath(dnpName, false);
+      docker.getNetwork = () =>
+        Object.assign(network, {
+          // The package is deselected in Stakers while the network is inspected
+          inspect: async () => {
+            const compose = fs.readFileSync(composePath, "utf8");
+            fs.writeFileSync(composePath, compose.replace("          - beacon-chain.mainnet.dncore.dappnode\n", ""));
+            return { Containers: {} };
+          }
+        });
+      await connectPkgContainers({ pkg, networkName, bindIp: params.BIND_IP });
+
+      expect(connectCalls[0].EndpointConfig.Aliases).to.deep.equal([
+        "beacon-chain",
+        "beacon-chain.lighthouse.dappnode"
       ]);
     });
 

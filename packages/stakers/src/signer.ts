@@ -68,7 +68,7 @@ export class Signer extends StakerComponent {
     const signerDnp = await listPackageNoThrow({ dnpName: signerDnpName });
     const isRunning = signerDnp?.containers.some((container) => container.running);
 
-    if (isRunning) {
+    if (isRunning && !this.isSelectionOutdated(network)) {
       const dnpName = Signer.CompatibleSigners[network].dnpName;
       const userSettings = this.getUserSettings(network);
 

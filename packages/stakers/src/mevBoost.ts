@@ -68,6 +68,7 @@ export class MevBoost extends StakerComponent {
     if (mevBoostDnpName) {
       const mevBoostDnp = await listPackageNoThrow({ dnpName: mevBoostDnpName });
       const isRunning = mevBoostDnp?.containers.some((container) => container.running);
+      if (this.isSelectionOutdated(network)) return;
 
       if (!isRunning) {
         this.DbHandlers[network].set(false);

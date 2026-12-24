@@ -1,7 +1,8 @@
 import "mocha";
 import { expect } from "chai";
+import sinon from "sinon";
 import { Category, ContainerState, Network, Status } from "@dappnode/types";
-import { flagStakerConfigChange, isStakerConfigChanging } from "@dappnode/stakers";
+import { flagStakerConfigChange, isStakerConfigChangeRecent, isStakerConfigChanging } from "@dappnode/stakers";
 import { formatClientAlert } from "../../src/stakingClientsHealth/index.js";
 import {
   ClientAlert,
@@ -248,6 +249,20 @@ describe("daemons > stakingClientsHealth", () => {
       expect(isStakerConfigChanging(Network.Hoodi)).to.equal(true);
       endSecond();
       expect(isStakerConfigChanging(Network.Hoodi)).to.equal(false);
+    });
+
+    it("Has no time limit, but a long change is no longer recent", () => {
+      const clock = sinon.useFakeTimers({ toFake: ["Date"] });
+      const onChangeEnd = flagStakerConfigChange(Network.Hoodi);
+      try {
+        expect(isStakerConfigChangeRecent(Network.Hoodi)).to.equal(true);
+        clock.tick(60 * 60 * 1000);
+        expect(isStakerConfigChanging(Network.Hoodi)).to.equal(true);
+        expect(isStakerConfigChangeRecent(Network.Hoodi)).to.equal(false);
+      } finally {
+        onChangeEnd();
+        clock.restore();
+      }
     });
   });
 });
